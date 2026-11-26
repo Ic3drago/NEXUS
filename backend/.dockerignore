@@ -1,0 +1,5 @@
+.dart_tool/
+.env
+data/
+test/
+*.log

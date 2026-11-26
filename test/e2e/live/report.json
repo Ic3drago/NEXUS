@@ -1,0 +1,90 @@
+{
+  "timestamp": "2026-11-24T21:46:42.221Z",
+  "viewport": {
+    "width": 390,
+    "height": 844,
+    "deviceScaleFactor": 2
+  },
+  "preflight": {
+    "health": {
+      "status": 200,
+      "service": "nexus-backend"
+    },
+    "events": {
+      "count": 13,
+      "sampleId": "evt_devfest_cbba_2026"
+    },
+    "calendarIcs": {
+      "status": 200,
+      "bytes": 678
+    },
+    "demoLogins": {
+      "ok": true
+    },
+    "communitiesCount": 3,
+    "storeCatalogCount": 15
+  },
+  "screenshots": [
+    {
+      "file": "test/e2e/live/screenshots/01_auth_dark.png",
+      "bytes": 337667
+    },
+    {
+      "file": "test/e2e/live/screenshots/02_auth_light.png",
+      "bytes": 343065
+    },
+    {
+      "file": "test/e2e/live/screenshots/03_home_espacios_dark.png",
+      "bytes": 759981
+    },
+    {
+      "file": "test/e2e/live/screenshots/04_events_hub_dark.png",
+      "bytes": 602944
+    },
+    {
+      "file": "test/e2e/live/screenshots/05_event_detail_map_dark.png",
+      "bytes": 452518
+    },
+    {
+      "file": "test/e2e/live/screenshots/06_calendar_sync_dark.png",
+      "bytes": 356924
+    },
+    {
+      "file": "test/e2e/live/screenshots/07_explore_dark.png",
+      "bytes": 507365
+    },
+    {
+      "file": "test/e2e/live/screenshots/08_community_feed_dark.png",
+      "bytes": 586696
+    },
+    {
+      "file": "test/e2e/live/screenshots/09_account_dark.png",
+      "bytes": 173767
+    },
+    {
+      "file": "test/e2e/live/screenshots/10_store_dark.png",
+      "bytes": 222658
+    },
+    {
+      "file": "test/e2e/live/screenshots/11_checkout_dark.png",
+      "bytes": 238516
+    },
+    {
+      "file": "test/e2e/live/screenshots/12_account_light.png",
+      "bytes": 172290
+    },
+    {
+      "file": "test/e2e/live/screenshots/13_events_hub_light.png",
+      "bytes": 607393
+    },
+    {
+      "file": "test/e2e/live/screenshots/14_home_espacios_light.png",
+      "bytes": 762688
+    }
+  ],
+  "consoleErrors": [],
+  "pageErrors": [],
+  "http5xx": [],
+  "apiErrors": [],
+  "passed": true
+}

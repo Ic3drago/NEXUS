@@ -1,0 +1,22 @@
+# Render.com Blueprint — Despliegue en 1 clic del Backend Dart de NEXUS con HTTPS gratis
+services:
+  - type: web
+    name: nexus-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: REAMINO_HOST
+        value: 0.0.0.0
+      - key: REAMINO_ENV
+        value: development
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: REAMINO_JWT_SECRET
+        generateValue: true
