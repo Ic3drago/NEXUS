@@ -77,7 +77,16 @@ class _WikiEditorScreenState extends State<WikiEditorScreen> {
         actions: [
           FilledButton(
             onPressed: _saving ? null : _publish,
-            child: Text(_saving ? '...' : 'Guardar Wiki'),
+            child: _saving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text('Guardar Wiki'),
           ),
           const SizedBox(width: 10),
         ],

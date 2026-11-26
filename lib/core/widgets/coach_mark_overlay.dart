@@ -104,10 +104,13 @@ class _CoachMarkOverlayState extends State<CoachMarkOverlay> {
                 padding: const EdgeInsets.all(18),
                 backgroundColor: const Color(0xF518181B),
                 borderColor: accent.withValues(alpha: 0.45),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: size.height * 0.45),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                     Row(
                       children: [
                         Container(
@@ -162,29 +165,32 @@ class _CoachMarkOverlayState extends State<CoachMarkOverlay> {
                     Row(
                       children: [
                         // Step progress dots
-                        Row(
-                          children: List.generate(
-                            widget.steps.length,
-                            (i) => AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              width: i == _index ? 18 : 6,
-                              height: 6,
-                              margin: const EdgeInsets.only(right: 5),
-                              decoration: BoxDecoration(
-                                color: i == _index ? accent : Colors.white24,
-                                borderRadius: BorderRadius.circular(999),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 5,
+                            runSpacing: 4,
+                            children: List.generate(
+                              widget.steps.length,
+                              (i) => AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                width: i == _index ? 18 : 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: i == _index ? accent : Colors.white24,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         if (_index > 0) ...[
                           TextButton(
                             onPressed: _prev,
                             style: TextButton.styleFrom(foregroundColor: Colors.white70),
                             child: const Text('Atrás'),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
                         ],
                         FilledButton(
                           onPressed: _next,
@@ -192,7 +198,7 @@ class _CoachMarkOverlayState extends State<CoachMarkOverlay> {
                             backgroundColor: accent,
                             foregroundColor: Colors.white,
                             minimumSize: const Size(0, 40),
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -205,6 +211,8 @@ class _CoachMarkOverlayState extends State<CoachMarkOverlay> {
                       ],
                     ),
                   ],
+                ),
+                  ),
                 ),
               ),
             ),

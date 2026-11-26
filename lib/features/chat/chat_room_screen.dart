@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/re_icons.dart';
 import '../../core/utils/media_uploader.dart';
@@ -50,7 +52,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   ChatMessage? _replyTo;
   ChatMessage? _pinnedMessage;
   bool _showStickers = false;
-  bool _hasTypedText = false;
+  bool _isSending = false;
+  Timer? _typingDebounce;
 
   /// Reactions map: messageId -> { label: count }
   final Map<String, Map<String, int>> _reactions = {};
@@ -63,6 +66,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   String? _typingUser;
 
   StreamSubscription<Map<String, dynamic>>? _wsSub;
+  RealtimeChannel? _sbChannel;
   Timer? _tickTimer;
   Timer? _typingClearTimer;
   Timer? _recordTimer;
@@ -113,6 +117,21 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     widget.appState.ws.joinRoom(widget.thread.id);
     _wsSub = widget.appState.ws.events.listen(_onWsEvent);
 
+    if (SupabaseService.instance.isReady &&
+        !widget.thread.id.startsWith('local_')) {
+      _sbChannel = SupabaseService.instance.subscribeToThreadMessages(
+        widget.thread.id,
+        (incoming) {
+          if (!mounted) return;
+          if (!_messages.any((m) => m.id == incoming.id)) {
+            setState(() => _messages.add(incoming));
+            _persistLocalMessages(_messages);
+            _scrollToBottom();
+          }
+        },
+      );
+    }
+
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_screening.active && _screening.isPlaying && mounted) {
         setState(() => _localPositionSec += 1.0);
@@ -130,8 +149,12 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     }
     widget.appState.ws.leaveRoom(widget.thread.id);
     _wsSub?.cancel();
+    if (_sbChannel != null && SupabaseService.instance.isReady) {
+      SupabaseService.instance.client.removeChannel(_sbChannel!);
+    }
     _tickTimer?.cancel();
     _typingClearTimer?.cancel();
+    _typingDebounce?.cancel();
     _recordTimer?.cancel();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
@@ -220,6 +243,24 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
 
   Future<void> _loadHistory() async {
     final localCached = await _loadLocalCachedMessages();
+    if (SupabaseService.instance.isReady &&
+        !widget.thread.id.startsWith('local_')) {
+      try {
+        final sbMsgs =
+            await SupabaseService.instance.fetchChatMessages(widget.thread.id);
+        if (!mounted) return;
+        final merged = sbMsgs.isNotEmpty
+            ? sbMsgs
+            : (localCached.isNotEmpty ? localCached : _starterSeedMessages());
+        setState(() {
+          _messages = merged;
+          _loading = false;
+        });
+        if (merged.isNotEmpty) _persistLocalMessages(merged);
+        _scrollToBottom();
+        return;
+      } catch (_) {}
+    }
     try {
       final res = await widget.appState.api.get(
         '/api/v1/chats/${widget.thread.id}/messages',
@@ -339,76 +380,114 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     String? mediaUrl,
     int? durationSec,
   }) async {
+    if (_isSending) return;
     final text = (customContent ?? _msgCtrl.text).trim();
     if (text.isEmpty && (mediaUrl == null || mediaUrl.isEmpty)) return;
     if (customContent == null) _msgCtrl.clear();
 
     final replyId = _replyTo?.id;
     setState(() {
+      _isSending = true;
       _replyTo = null;
       _showStickers = false;
-      _hasTypedText = _msgCtrl.text.trim().isNotEmpty;
     });
 
-    if (widget.appState.ws.isConnected && !widget.thread.id.startsWith('local_')) {
-      widget.appState.ws.send({
-        'type': 'chat.send',
-        'threadId': widget.thread.id,
-        'clientMsgId': 'c_${DateTime.now().millisecondsSinceEpoch}',
-        'messageType': messageType,
-        'content': text,
-        'mediaUrl': ?mediaUrl,
-        'durationSec': ?durationSec,
-        'replyToMessageId': replyId,
-      });
-      return;
-    }
-
-    // Try HTTP REST endpoint; if offline/local thread, save locally so WhatsApp UX never breaks!
     try {
-      if (!widget.thread.id.startsWith('local_')) {
-        final res = await widget.appState.api.post(
-          '/api/v1/chats/${widget.thread.id}/messages',
-          body: {
-            'content': text,
-            'messageType': messageType,
-            'mediaUrl': ?mediaUrl,
-            'durationSec': ?durationSec,
-            'replyToMessageId': replyId,
-          },
-        );
-        final saved = ChatMessage.fromJson(
-          Map<String, dynamic>.from(res['message'] as Map),
-        );
-        if (mounted && !_messages.any((m) => m.id == saved.id)) {
-          setState(() => _messages.add(saved));
-          _persistLocalMessages(_messages);
-          _scrollToBottom();
-        }
+      // 1. Primary cloud path: Supabase Realtime Postgres (instant across real phones!)
+      if (SupabaseService.instance.isReady &&
+          SupabaseService.instance.authUser != null &&
+          !widget.thread.id.startsWith('local_')) {
+        try {
+          final user = widget.appState.currentUser;
+          final saved = await SupabaseService.instance.sendChatMessage(
+            threadId: widget.thread.id,
+            senderName: user?.globalName ?? 'Explorador Nexus',
+            senderAvatarColor: user?.avatarColor ?? '#5B5BD6',
+            senderAvatarCharacter: user?.avatarCharacter ?? 'kitsune',
+            content: text,
+            messageType: messageType,
+            mediaUrl: mediaUrl,
+            durationSec: durationSec,
+            replyToMessageId: replyId,
+          );
+          if (mounted && !_messages.any((m) => m.id == saved.id)) {
+            setState(() => _messages.add(saved));
+            await _persistLocalMessages(_messages);
+            _scrollToBottom();
+          }
+          return;
+        } catch (_) {}
+      }
+
+      if (widget.appState.ws.isConnected &&
+          !widget.thread.id.startsWith('local_')) {
+        widget.appState.ws.send({
+          'type': 'chat.send',
+          'threadId': widget.thread.id,
+          'clientMsgId': 'c_${DateTime.now().millisecondsSinceEpoch}',
+          'messageType': messageType,
+          'content': text,
+          'mediaUrl': ?mediaUrl,
+          'durationSec': ?durationSec,
+          'replyToMessageId': replyId,
+        });
         return;
       }
-    } catch (_) {}
 
-    // Local optimistic + persisted message
-    final user = widget.appState.currentUser;
-    final localMsg = ChatMessage(
-      id: 'local_msg_${DateTime.now().millisecondsSinceEpoch}',
-      threadId: widget.thread.id,
-      senderUserId: user?.id ?? 'me',
-      senderName: user?.globalName ?? 'Tú',
-      senderAvatarColor: user?.avatarColor ?? '#5B5BD6',
-      senderAvatarCharacter: user?.avatarCharacter ?? 'kitsune',
-      messageType: messageType,
-      content: text,
-      mediaUrl: mediaUrl,
-      durationSec: durationSec,
-      replyToMessageId: replyId,
-      createdAt: DateTime.now(),
-    );
-    if (mounted) {
-      setState(() => _messages.add(localMsg));
-      await _persistLocalMessages(_messages);
-      _scrollToBottom();
+      // Try HTTP REST endpoint; if offline/local thread, save locally
+      try {
+        if (!widget.thread.id.startsWith('local_')) {
+          final res = await widget.appState.api.post(
+            '/api/v1/chats/${widget.thread.id}/messages',
+            body: {
+              'content': text,
+              'messageType': messageType,
+              'mediaUrl': ?mediaUrl,
+              'durationSec': ?durationSec,
+              'replyToMessageId': replyId,
+            },
+          );
+          final saved = ChatMessage.fromJson(
+            Map<String, dynamic>.from(res['message'] as Map),
+          );
+          if (mounted && !_messages.any((m) => m.id == saved.id)) {
+            setState(() => _messages.add(saved));
+            _persistLocalMessages(_messages);
+            _scrollToBottom();
+          }
+          return;
+        }
+      } catch (_) {}
+
+      // Local optimistic + persisted message
+      final user = widget.appState.currentUser;
+      final localMsg = ChatMessage(
+        id: 'local_msg_${DateTime.now().millisecondsSinceEpoch}',
+        threadId: widget.thread.id,
+        senderUserId: user?.id ?? 'me',
+        senderName: user?.globalName ?? 'Tú',
+        senderAvatarColor: user?.avatarColor ?? '#5B5BD6',
+        senderAvatarCharacter: user?.avatarCharacter ?? 'kitsune',
+        messageType: messageType,
+        content: text,
+        mediaUrl: mediaUrl,
+        durationSec: durationSec,
+        replyToMessageId: replyId,
+        createdAt: DateTime.now(),
+      );
+      if (mounted) {
+        setState(() => _messages.add(localMsg));
+        await _persistLocalMessages(_messages);
+        _scrollToBottom();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo enviar el mensaje: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSending = false);
     }
   }
 
@@ -467,8 +546,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   void _showMessageActions(ChatMessage m) {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -542,8 +622,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   void _showAttachmentSheet() {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -554,8 +635,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
               ),
               const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
+              Wrap(
+                spacing: 16,
+                runSpacing: 12,
+                alignment: WrapAlignment.spaceAround,
                 children: [
                   _AttachOption(
                     icon: Icons.photo_library_outlined,
@@ -626,8 +709,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     final cs = Theme.of(context).colorScheme;
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -754,23 +838,25 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Sala de Proyección Sincronizada'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Título del video / transmisión',
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Título del video / transmisión',
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: urlCtrl,
-              decoration: const InputDecoration(
-                labelText: 'URL de YouTube / Stream',
+              const SizedBox(height: 10),
+              TextField(
+                controller: urlCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'URL de YouTube / Stream',
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -1218,16 +1304,19 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                       ),
                                     ),
                                     onChanged: (v) {
-                                      final typed = v.trim().isNotEmpty;
-                                      if (typed != _hasTypedText) {
-                                        setState(() => _hasTypedText = typed);
-                                      }
-                                      if (!widget.thread.id.startsWith('local_')) {
-                                        widget.appState.ws.send({
-                                          'type': 'chat.typing',
-                                          'threadId': widget.thread.id,
-                                          'isTyping': typed,
-                                        });
+                                      if (!widget.thread.id.startsWith('local_') &&
+                                          widget.appState.ws.isConnected) {
+                                        _typingDebounce?.cancel();
+                                        _typingDebounce = Timer(
+                                          const Duration(milliseconds: 500),
+                                          () {
+                                            widget.appState.ws.send({
+                                              'type': 'chat.typing',
+                                              'threadId': widget.thread.id,
+                                              'isTyping': v.trim().isNotEmpty,
+                                            });
+                                          },
+                                        );
                                       }
                                     },
                                     onSubmitted: (_) => _sendMessage(),
@@ -1255,33 +1344,52 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                     ),
                   ),
                   const SizedBox(width: 7),
-                  // WhatsApp circular Mic / Send morphing button
-                  SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: Material(
-                      color: _recordingVoice
-                          ? Colors.redAccent
-                          : widget.communityAccent,
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: _recordingVoice
-                            ? _toggleVoiceNoteRecord
-                            : (_hasTypedText
-                                ? _sendMessage
-                                : _toggleVoiceNoteRecord),
-                        child: Icon(
-                          _recordingVoice
-                              ? Icons.send_rounded
-                              : (_hasTypedText
-                                  ? Icons.send_rounded
-                                  : Icons.mic_rounded),
-                          color: Colors.white,
-                          size: 21,
+                  // Circular Mic / Send morphing button (rebuilds ONLY this button on typing)
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _msgCtrl,
+                    builder: (_, value, _) {
+                      final hasText = value.text.trim().isNotEmpty;
+                      return SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Material(
+                          color: _recordingVoice
+                              ? Colors.redAccent
+                              : widget.communityAccent,
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: _isSending
+                                ? null
+                                : (_recordingVoice
+                                    ? _toggleVoiceNoteRecord
+                                    : (hasText
+                                        ? _sendMessage
+                                        : _toggleVoiceNoteRecord)),
+                            child: _isSending
+                                ? const Center(
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  )
+                                : Icon(
+                                    _recordingVoice
+                                        ? Icons.send_rounded
+                                        : (hasText
+                                            ? Icons.send_rounded
+                                            : Icons.mic_rounded),
+                                    color: Colors.white,
+                                    size: 21,
+                                  ),
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ],
               ),

@@ -17,6 +17,7 @@ class EditorialCoverImage extends StatelessWidget {
     this.accentColor,
     this.showScrim = false,
     this.fit = BoxFit.cover,
+    this.httpHeaders,
   });
 
   final String? imageUrl;
@@ -29,6 +30,7 @@ class EditorialCoverImage extends StatelessWidget {
   final Color? accentColor;
   final bool showScrim;
   final BoxFit fit;
+  final Map<String, String>? httpHeaders;
 
   static const Map<String, String> _curatedCategoryUrls = {
     'tech':
@@ -185,6 +187,7 @@ class EditorialCoverImage extends StatelessWidget {
       return Image.network(
         url,
         fit: fit,
+        headers: allowSecondaryFallback ? httpHeaders : null,
         gaplessPlayback: true,
         filterQuality: FilterQuality.medium,
         frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {

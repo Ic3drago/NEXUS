@@ -146,7 +146,16 @@ class _BlogEditorScreenState extends State<BlogEditorScreen> {
           const SizedBox(width: 4),
           FilledButton(
             onPressed: _submitting ? null : _publish,
-            child: Text(_submitting ? '...' : 'Publicar'),
+            child: _submitting
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Text('Publicar'),
           ),
           const SizedBox(width: 10),
         ],

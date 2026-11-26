@@ -1,120 +1,32 @@
-import 'dart:async';
-import 'dart:convert';
-
-import 'package:audioplayers/audioplayers.dart';
-import 'package:http/http.dart' as http;
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/utils/external_actions.dart';
+import '../../core/services/music_online_service.dart';
+import '../../core/services/music_permissions_service.dart';
+import '../../core/services/nexus_audio_engine.dart';
 import '../../core/widgets/editorial_cover_image.dart';
 import '../../core/widgets/music_equalizer.dart';
 import '../../core/widgets/press_scale.dart';
 import '../../core/widgets/stitch_ui.dart';
 import '../../state/app_state.dart';
-import 'voice_room_screen.dart';
+import '../billing/premium_checkout_screen.dart';
+import '../music/widgets/music_mini_player.dart';
+import '../music/widgets/premium_download_gate.dart';
+import '../settings/integrations_keys_screen.dart';
 
-class MusicTrackItem {
-  const MusicTrackItem({
-    required this.id,
-    required this.title,
-    required this.artist,
-    required this.coverUrl,
-    this.audioStreamUrl,
-    this.spotifyUrl,
-    this.addedBy = 'DJ Sala',
-    this.votes = 1,
-  });
-
-  final String id;
-  final String title;
-  final String artist;
-  final String coverUrl;
-  final String? audioStreamUrl;
-  final String? spotifyUrl;
-  final String addedBy;
-  final int votes;
-
-  bool get isSpotify => spotifyUrl != null && spotifyUrl!.isNotEmpty;
-
-  MusicTrackItem copyWith({int? votes}) => MusicTrackItem(
-        id: id,
-        title: title,
-        artist: artist,
-        coverUrl: coverUrl,
-        audioStreamUrl: audioStreamUrl,
-        spotifyUrl: spotifyUrl,
-        addedBy: addedBy,
-        votes: votes ?? this.votes,
-      );
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'artist': artist,
-        'coverUrl': coverUrl,
-        'audioStreamUrl': audioStreamUrl,
-        'spotifyUrl': spotifyUrl,
-        'addedBy': addedBy,
-        'votes': votes,
-      };
-
-  factory MusicTrackItem.fromJson(Map<String, dynamic> j) => MusicTrackItem(
-        id: j['id'] as String,
-        title: j['title'] as String,
-        artist: (j['artist'] as String?) ?? 'Artista',
-        coverUrl: (j['coverUrl'] as String?) ?? '',
-        audioStreamUrl: j['audioStreamUrl'] as String?,
-        spotifyUrl: j['spotifyUrl'] as String?,
-        addedBy: (j['addedBy'] as String?) ?? 'Miembro',
-        votes: (j['votes'] as num?)?.toInt() ?? 1,
-      );
-}
-
-const Color _kSpotifyGreen = Color(0xFF1DB954);
-
-const List<MusicTrackItem> _kStarterTracks = [
-  MusicTrackItem(
-    id: 'trk_lofi_night',
-    title: 'Midnight Lo-Fi — Tokio Rain',
-    artist: 'Re:Amino Live Radio · Stream Directo',
-    coverUrl:
-        'https://images.unsplash.com/photo-1511379938547-c1f69419868d?auto=format&fit=crop&w=900&q=80',
-    audioStreamUrl:
-        'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
-    spotifyUrl: 'https://open.spotify.com/playlist/37i9dQZF1DWWQRwui0ExPn',
-    votes: 14,
-  ),
-  MusicTrackItem(
-    id: 'trk_anime_synth',
-    title: 'Neon Synthwave — Cyber Salon',
-    artist: 'Open Beats Collective · Stream Directo',
-    coverUrl:
-        'https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?auto=format&fit=crop&w=900&q=80',
-    audioStreamUrl:
-        'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
-    spotifyUrl: 'https://open.spotify.com/playlist/37i9dQZF1DXdLEN7aqioXM',
-    votes: 11,
-  ),
-  MusicTrackItem(
-    id: 'trk_focus_piano',
-    title: 'Acoustic Focus — Coffee Session',
-    artist: 'Sala Estudio · Stream Directo',
-    coverUrl:
-        'https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=900&q=80',
-    audioStreamUrl:
-        'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
-    spotifyUrl: 'https://open.spotify.com/playlist/37i9dQZF1DX8NTLI2TtZa6',
-    votes: 8,
-  ),
-];
-
-/// Sala de Música Comunitaria con Reproductor Real (audioplayers) + Conexión Spotify (oEmbed + Deep Link)
+/// Original NEXUS Music Hub:
+/// - Online music search & audio-only streaming via MusicOnlineService + just_audio
+/// - Premium offline downloads to private app storage with progress tracking
+/// - Android runtime permissions with friendly rationale & openAppSettings()
+/// - Persistent listening history ("Escuchadas recientemente" & "Más escuchadas")
+/// - 5 clean tabs: Canciones, Descargas, Álbumes, Artistas, Playlists
+/// - Persistent floating glassmorphism mini-player expanding to full-screen dynamic player
 class MusicRoomScreen extends StatefulWidget {
   const MusicRoomScreen({
     super.key,
     required this.appState,
-    this.roomName = 'Sala de Música & Spotify',
+    this.roomName = 'Música NEXUS',
   });
 
   final AppState appState;
@@ -124,310 +36,417 @@ class MusicRoomScreen extends StatefulWidget {
   State<MusicRoomScreen> createState() => _MusicRoomScreenState();
 }
 
-class _MusicRoomScreenState extends State<MusicRoomScreen> {
-  static const _queueKey = 'reamino_music_room_queue_v1';
-  static const _spotifyProfileKey = 'reamino_spotify_profile_v1';
+class _MusicRoomScreenState extends State<MusicRoomScreen>
+    with SingleTickerProviderStateMixin {
+  static bool _askedPermissionsThisSession = false;
 
-  final AudioPlayer _player = AudioPlayer();
-  List<MusicTrackItem> _queue = List.of(_kStarterTracks);
-  int _currentIndex = 0;
+  final NexusAudioEngine _engine = NexusAudioEngine.instance;
+  final _searchCtrl = TextEditingController();
+  late final TabController _tabCtrl;
 
-  bool _isPlaying = false;
-  bool _loadingTrack = false;
-  Duration _position = Duration.zero;
-  Duration _duration = Duration.zero;
-  double _volume = 0.85;
-  String? _linkedSpotifyHandle;
-
-  StreamSubscription<PlayerState>? _stateSub;
-  StreamSubscription<Duration>? _posSub;
-  StreamSubscription<Duration>? _durSub;
-  StreamSubscription<void>? _completeSub;
+  bool _onlyFavorites = false;
+  bool _onlineSearchMode = true;
+  bool _searchingOnline = false;
+  bool _scanningDevice = false;
+  String? _onlineError;
+  List<OnlineMusicResult> _onlineResults = [];
 
   @override
   void initState() {
     super.initState();
-    _stateSub = _player.onPlayerStateChanged.listen((s) {
-      if (mounted) setState(() => _isPlaying = s == PlayerState.playing);
-    });
-    _posSub = _player.onPositionChanged.listen((p) {
-      if (mounted) setState(() => _position = p);
-    });
-    _durSub = _player.onDurationChanged.listen((d) {
-      if (mounted) setState(() => _duration = d);
-    });
-    _completeSub = _player.onPlayerComplete.listen((_) {
-      _nextTrack();
-    });
-    _loadSaved();
+    _tabCtrl = TabController(length: 5, vsync: this);
+    _engine.init();
+    if (!_askedPermissionsThisSession) {
+      _askedPermissionsThisSession = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          MusicPermissionsService.instance.ensureAudioPermissions(context);
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
-    _stateSub?.cancel();
-    _posSub?.cancel();
-    _durSub?.cancel();
-    _completeSub?.cancel();
-    _player.dispose();
+    _tabCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _loadSaved() async {
-    final prefs = await SharedPreferences.getInstance();
-    final handle = prefs.getString(_spotifyProfileKey);
-    final raw = prefs.getString(_queueKey);
-    if (!mounted) return;
+  Future<void> _runOnlineSearch() async {
+    final q = _searchCtrl.text.trim();
+    if (q.isEmpty) {
+      setState(() {
+        _onlineResults = [];
+        _onlineError = null;
+      });
+      return;
+    }
     setState(() {
-      _linkedSpotifyHandle = handle;
-      if (raw != null && raw.isNotEmpty) {
-        try {
-          final list = (jsonDecode(raw) as List)
-              .map((e) => MusicTrackItem.fromJson(Map<String, dynamic>.from(e as Map)))
-              .toList();
-          if (list.isNotEmpty) _queue = list;
-        } catch (_) {}
-      }
+      _onlineSearchMode = true;
+      _searchingOnline = true;
+      _onlineError = null;
     });
-  }
-
-  Future<void> _persistQueue() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _queueKey,
-      jsonEncode(_queue.map((e) => e.toJson()).toList()),
-    );
-  }
-
-  Future<void> _playIndex(int index) async {
-    if (index < 0 || index >= _queue.length) return;
-    final track = _queue[index];
-    setState(() {
-      _currentIndex = index;
-      _loadingTrack = true;
-      _position = Duration.zero;
-    });
-
-    final streamUrl = track.audioStreamUrl ??
-        _kStarterTracks[index % _kStarterTracks.length].audioStreamUrl!;
     try {
-      await _player.stop();
-      await _player.setVolume(_volume);
-      await _player.play(UrlSource(streamUrl));
-      if (mounted) setState(() => _loadingTrack = false);
-    } catch (_) {
-      if (mounted) {
-        setState(() => _loadingTrack = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No se pudo cargar el audio directo. Puedes abrirlo en Spotify.'),
+      final results = await MusicOnlineService.instance.searchOnline(q);
+      if (!mounted) return;
+      setState(() {
+        _onlineResults = results;
+        _searchingOnline = false;
+        if (results.isEmpty) {
+          _onlineError = 'No se encontraron resultados para "$q".';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _searchingOnline = false;
+        _onlineError = 'Error en la búsqueda online: $e';
+      });
+    }
+  }
+
+  Future<void> _scanLocalLibrary() async {
+    if (_scanningDevice) return;
+    final granted =
+        await MusicPermissionsService.instance.ensureAudioPermissions(context);
+    if (!granted || !mounted) return;
+
+    setState(() => _scanningDevice = true);
+    try {
+      final scanned =
+          await MusicPermissionsService.instance.scanDeviceAudioFiles();
+      final added = await _engine.importScannedTracks(scanned);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            added > 0
+                ? 'Se encontraron $added nueva(s) canción(es) en tu dispositivo.'
+                : scanned.isEmpty
+                    ? 'No se encontraron archivos de audio en Music/Download.'
+                    : 'Tu biblioteca local ya está actualizada.',
           ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo escanear el dispositivo: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _scanningDevice = false);
+    }
+  }
+
+  Future<void> _importLocalAudio() async {
+    if (kIsWeb) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'La importación de archivos de audio locales está disponible en Android/Escritorio.',
+          ),
+        ),
+      );
+      return;
+    }
+    final granted =
+        await MusicPermissionsService.instance.ensureAudioPermissions(context);
+    if (!granted || !mounted) return;
+
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['mp3', 'm4a', 'wav', 'ogg', 'aac', 'flac'],
+      );
+      if (files.isEmpty) return;
+      var addedCount = 0;
+      for (final f in files) {
+        final path = f.path;
+        if (path == null || path.isEmpty) continue;
+        final cleanTitle = f.name
+            .replaceAll(RegExp(r'\.[^.]+$'), '')
+            .replaceAll('_', ' ')
+            .trim();
+        final track = NexusTrack(
+          id: 'loc_${DateTime.now().millisecondsSinceEpoch}_$addedCount',
+          title: cleanTitle.isNotEmpty ? cleanTitle : 'Audio local',
+          artist: 'Biblioteca local',
+          album: 'Dispositivo',
+          audioSource: path,
+          isLocalFile: true,
+        );
+        await _engine.addTrack(track, playImmediately: addedCount == 0);
+        addedCount++;
+      }
+      if (mounted && addedCount > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$addedCount pista(s) importada(s).')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo importar audio: $e')),
         );
       }
     }
   }
 
-  Future<void> _togglePlayPause() async {
-    if (_isPlaying) {
-      await _player.pause();
-    } else if (_duration == Duration.zero) {
-      await _playIndex(_currentIndex);
-    } else {
-      await _player.resume();
-    }
-  }
-
-  void _nextTrack() => _playIndex((_currentIndex + 1) % _queue.length);
-  void _prevTrack() =>
-      _playIndex((_currentIndex - 1 + _queue.length) % _queue.length);
-
-  /// Connects ANY Spotify Track/Album/Playlist via Spotify's official public oEmbed endpoint!
-  Future<void> _openAddSpotifyOrAudioDialog() async {
+  Future<void> _openAddUrlDialog() async {
+    final titleCtrl = TextEditingController();
+    final artistCtrl = TextEditingController();
+    final albumCtrl = TextEditingController();
     final urlCtrl = TextEditingController();
-    final customTitleCtrl = TextEditingController();
-    var fetching = false;
+    final coverCtrl = TextEditingController();
 
-    final added = await showModalBottomSheet<MusicTrackItem>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              18,
-              20,
-              MediaQuery.of(ctx).viewInsets.bottom + 24,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.library_music_rounded, color: _kSpotifyGreen, size: 22),
-                    SizedBox(width: 8),
-                    Text(
-                      'Agregar de Spotify o Audio',
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Pega cualquier enlace de canción, álbum o playlist de Spotify (open.spotify.com) o un enlace .mp3 directo para sumarlo a la sala.',
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      color: Theme.of(ctx).colorScheme.onSurfaceVariant),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: urlCtrl,
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'Enlace de Spotify o URL .mp3',
-                    hintText: 'https://open.spotify.com/track/...',
-                    prefixIcon: Icon(Icons.link_rounded, size: 18),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: customTitleCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Título (Opcional — Spotify lo detecta automático)',
-                  ),
-                ),
-                const SizedBox(height: 16),
-                StitchGlowButton(
-                  label: fetching ? 'Consultando Spotify...' : 'Agregar a la Sala',
-                  icon: Icons.add_rounded,
-                  color: _kSpotifyGreen,
-                  busy: fetching,
-                  onPressed: () async {
-                    final rawUrl = urlCtrl.text.trim();
-                    if (rawUrl.isEmpty) return;
-                    setModal(() => fetching = true);
-
-                    String title = customTitleCtrl.text.trim();
-                    String artist = widget.appState.currentUser?.globalName ?? 'Spotify';
-                    String cover =
-                        EditorialCoverImage.curatedUrlForCategory('evento');
-                    String? spotifyUrl;
-                    String? audioUrl;
-
-                    if (rawUrl.contains('spotify.com')) {
-                      spotifyUrl = rawUrl;
-                      // Real Spotify oEmbed metadata resolution (title + cover art)
-                      try {
-                        final oembed = await http
-                            .get(Uri.parse(
-                                'https://open.spotify.com/oembed?url=${Uri.encodeComponent(rawUrl)}'))
-                            .timeout(const Duration(seconds: 6));
-                        if (oembed.statusCode == 200) {
-                          final data = jsonDecode(oembed.body) as Map<String, dynamic>;
-                          if (title.isEmpty && data['title'] is String) {
-                            title = data['title'] as String;
-                          }
-                          if (data['thumbnail_url'] is String) {
-                            cover = data['thumbnail_url'] as String;
-                          }
-                          artist = 'Spotify · ${data['provider_name'] ?? 'Track'}';
-                        }
-                      } catch (_) {}
-                      if (title.isEmpty) title = 'Pista enlazada de Spotify';
-                    } else {
-                      audioUrl = rawUrl;
-                      if (title.isEmpty) title = 'Stream de Audio Directo';
-                    }
-
-                    final item = MusicTrackItem(
-                      id: 'trk_${DateTime.now().millisecondsSinceEpoch}',
-                      title: title,
-                      artist: artist,
-                      coverUrl: cover,
-                      audioStreamUrl: audioUrl,
-                      spotifyUrl: spotifyUrl,
-                      addedBy: widget.appState.currentUser?.globalName ?? 'Tú',
-                    );
-                    if (ctx.mounted) Navigator.pop(ctx, item);
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-
-    if (added == null) return;
-    setState(() => _queue.insert(0, added));
-    await _persistQueue();
-    await _playIndex(0);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('"${added.title}" agregada a la sala.')),
-      );
-    }
-  }
-
-  Future<void> _connectSpotifyProfile() async {
-    final ctrl = TextEditingController(text: _linkedSpotifyHandle ?? '');
-    final saved = await showDialog<String>(
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Conectar Spotify'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Vincula tu usuario o enlace de perfil de Spotify para abrir playlists directamente en tu app de Spotify.',
-              style: TextStyle(fontSize: 13),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              decoration: const InputDecoration(
-                labelText: 'Usuario o URL de perfil Spotify',
-                hintText: 'Ej: @mi_spotify',
+        title: const Text('Agregar audio por URL'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Título de la canción',
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: artistCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Artista',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: albumCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Álbum (opcional)',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: urlCtrl,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'URL directa de audio (.mp3 / .m4a / stream)',
+                  hintText: 'https://.../pista.mp3',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: coverCtrl,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'URL de carátula (opcional)',
+                  hintText: 'https://.../portada.jpg',
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: _kSpotifyGreen),
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Conectar'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Agregar'),
           ),
         ],
       ),
     );
-    if (saved == null || saved.isEmpty) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_spotifyProfileKey, saved);
-    if (mounted) {
-      setState(() => _linkedSpotifyHandle = saved);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Spotify conectado como $saved.')),
-      );
+    if (ok != true || urlCtrl.text.trim().isEmpty) return;
+
+    final track = NexusTrack(
+      id: 'url_${DateTime.now().millisecondsSinceEpoch}',
+      title: titleCtrl.text.trim().isNotEmpty
+          ? titleCtrl.text.trim()
+          : 'Pista en streaming',
+      artist: artistCtrl.text.trim().isNotEmpty
+          ? artistCtrl.text.trim()
+          : 'Artista independiente',
+      album: albumCtrl.text.trim().isNotEmpty
+          ? albumCtrl.text.trim()
+          : 'Sencillos',
+      audioSource: urlCtrl.text.trim(),
+      isLocalFile: false,
+      coverUrl: coverCtrl.text.trim().isNotEmpty ? coverCtrl.text.trim() : null,
+    );
+    await _engine.addTrack(track, playImmediately: true);
+  }
+
+  Future<void> _openCreatePlaylistDialog() async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Nueva Playlist'),
+        content: SingleChildScrollView(
+          child: TextField(
+            controller: ctrl,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Nombre de la playlist',
+              hintText: 'Ej: Noche de estudio, Favoritas...',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Crear'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && ctrl.text.trim().isNotEmpty) {
+      await _engine.createPlaylist(ctrl.text.trim());
     }
   }
 
-  String _fmt(Duration d) {
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$m:$s';
+  void _openAddMenu() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Agregar música',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.radar_rounded),
+                title: const Text('Escanear música del teléfono'),
+                subtitle: const Text('Detecta canciones en carpetas Music y Download'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _scanLocalLibrary();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.audio_file_outlined),
+                title: const Text('Importar archivo de audio'),
+                subtitle: const Text('Formatos .mp3, .m4a, .wav, .ogg, .flac'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _importLocalAudio();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.link_rounded),
+                title: const Text('Agregar por URL de streaming'),
+                subtitle: const Text('Enlace directo a archivo de audio o radio'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openAddUrlDialog();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.playlist_add_rounded),
+                title: const Text('Crear nueva playlist'),
+                subtitle: const Text('Organiza tus pistas por momento'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openCreatePlaylistDialog();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openAddToPlaylistSheet(NexusTrack track) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Añadir "${track.title}" a playlist',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+              ),
+              const SizedBox(height: 10),
+              if (_engine.playlists.isEmpty)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.add_rounded),
+                  title: const Text('Crear tu primera playlist'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openCreatePlaylistDialog();
+                  },
+                )
+              else
+                for (final pl in _engine.playlists)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.queue_music_rounded),
+                    title: Text(pl.name),
+                    subtitle: Text('${pl.trackIds.length} pistas'),
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await _engine.addTrackToPlaylist(pl.id, track.id);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Añadida a "${pl.name}".')),
+                        );
+                      }
+                    },
+                  ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<NexusTrack> _filteredTracks() {
+    final q = _onlineSearchMode ? '' : _searchCtrl.text.trim().toLowerCase();
+    return _engine.library.where((t) {
+      if (_onlyFavorites && !t.isFavorite) return false;
+      if (q.isEmpty) return true;
+      return t.title.toLowerCase().contains(q) ||
+          t.artist.toLowerCase().contains(q) ||
+          t.album.toLowerCase().contains(q);
+    }).toList();
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final accent = StitchColors.accent(context);
-    final current = _queue[_currentIndex];
-    final maxMs =
-        _duration.inMilliseconds > 0 ? _duration.inMilliseconds.toDouble() : 1.0;
-    final valMs = _position.inMilliseconds.toDouble().clamp(0.0, maxMs);
 
     return Scaffold(
       appBar: AppBar(
@@ -440,297 +459,944 @@ class _MusicRoomScreenState extends State<MusicRoomScreen> {
                 widget.roomName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 16.5,
+                ),
               ),
             ),
           ],
         ),
         actions: [
           IconButton(
-            tooltip: 'Soundboard',
-            onPressed: () => showModalBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              builder: (_) => SoundboardSheet(
-                onTriggerEffect: (fx) => ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('FX en sala: $fx')),
-                ),
+            tooltip: 'Escanear biblioteca local',
+            onPressed: _scanningDevice ? null : _scanLocalLibrary,
+            icon: _scanningDevice
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.radar_rounded, size: 20),
+          ),
+          IconButton(
+            tooltip: 'Integraciones y API Keys',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const IntegrationsKeysScreen(),
               ),
             ),
-            icon: const Icon(Icons.graphic_eq_rounded, size: 21),
+            icon: const Icon(Icons.vpn_key_outlined, size: 20),
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: StitchGlowButton(
               label: 'Agregar',
               icon: Icons.add_rounded,
-              color: _kSpotifyGreen,
               expand: false,
               height: 36,
-              onPressed: _openAddSpotifyOrAudioDialog,
+              onPressed: _openAddMenu,
             ),
           ),
         ],
+        bottom: TabBar(
+          controller: _tabCtrl,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          indicatorColor: accent,
+          labelColor: accent,
+          unselectedLabelColor: cs.onSurfaceVariant,
+          tabs: const [
+            Tab(text: 'Canciones'),
+            Tab(text: 'Descargas'),
+            Tab(text: 'Álbumes'),
+            Tab(text: 'Artistas'),
+            Tab(text: 'Playlists'),
+          ],
+        ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 36),
-        children: [
-          // 1. Spotify Connection Banner
-          PressScale(
-            onTap: _connectSpotifyProfile,
-            child: StitchCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              borderColor: _kSpotifyGreen.withValues(alpha: 0.4),
-              child: Row(
+      body: ListenableBuilder(
+        listenable: Listenable.merge([_engine, widget.appState]),
+        builder: (context, _) {
+          final tracks = _filteredTracks();
+          final showOnlineResults =
+              _onlineSearchMode &&
+              (_searchingOnline ||
+                  _onlineResults.isNotEmpty ||
+                  _onlineError != null);
+
+          return Stack(
+            children: [
+              Column(
                 children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: _kSpotifyGreen.withValues(alpha: 0.16),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.music_note_rounded,
-                        color: _kSpotifyGreen, size: 20),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
+                  // Unified Search Bar (Online Search + Local Filter)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          _linkedSpotifyHandle != null
-                              ? 'Spotify conectado · $_linkedSpotifyHandle'
-                              : 'Conectar Spotify a la Sala',
-                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _searchCtrl,
+                                textInputAction: TextInputAction.search,
+                                onSubmitted: (_) {
+                                  if (_onlineSearchMode) _runOnlineSearch();
+                                },
+                                onChanged: (_) {
+                                  if (!_onlineSearchMode) setState(() {});
+                                  if (_searchCtrl.text.trim().isEmpty &&
+                                      _onlineResults.isNotEmpty) {
+                                    setState(() {
+                                      _onlineResults = [];
+                                      _onlineError = null;
+                                    });
+                                  }
+                                },
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  hintText: _onlineSearchMode
+                                      ? 'Buscar música online por canción o artista...'
+                                      : 'Filtrar en tu biblioteca local...',
+                                  prefixIcon: Icon(
+                                    _onlineSearchMode
+                                        ? Icons.public_rounded
+                                        : Icons.search_rounded,
+                                    size: 19,
+                                  ),
+                                  suffixIcon: _searchCtrl.text.isNotEmpty
+                                      ? IconButton(
+                                          onPressed: () {
+                                            _searchCtrl.clear();
+                                            setState(() {
+                                              _onlineResults = [];
+                                              _onlineError = null;
+                                            });
+                                          },
+                                          icon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 18,
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                              ),
+                            ),
+                            if (_onlineSearchMode) ...[
+                              const SizedBox(width: 8),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 42),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                ),
+                                onPressed:
+                                    _searchingOnline ? null : _runOnlineSearch,
+                                child: _searchingOnline
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Text('Buscar'),
+                              ),
+                            ],
+                          ],
                         ),
-                        Text(
-                          'Importa pistas y playlists de Spotify con 1 enlace',
-                          style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            StitchFilterPill(
+                              label: 'Online',
+                              icon: Icons.public_rounded,
+                              selected: _onlineSearchMode,
+                              onTap: () =>
+                                  setState(() => _onlineSearchMode = true),
+                            ),
+                            const SizedBox(width: 8),
+                            StitchFilterPill(
+                              label: 'Biblioteca',
+                              icon: Icons.library_music_outlined,
+                              selected: !_onlineSearchMode,
+                              onTap: () => setState(() {
+                                _onlineSearchMode = false;
+                                _onlineResults = [];
+                                _onlineError = null;
+                              }),
+                            ),
+                            const SizedBox(width: 8),
+                            StitchFilterPill(
+                              label: 'Favoritos',
+                              icon: _onlyFavorites
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              selected: _onlyFavorites,
+                              onTap: () => setState(
+                                () => _onlyFavorites = !_onlyFavorites,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ),
-                  StitchBadge(
-                    label: _linkedSpotifyHandle != null ? 'Activo' : 'Vincular',
-                    color: _kSpotifyGreen,
-                    showDot: _linkedSpotifyHandle != null,
+                  Expanded(
+                    child: showOnlineResults
+                        ? _buildOnlineResultsList(cs, accent)
+                        : TabBarView(
+                            controller: _tabCtrl,
+                            children: [
+                              _buildSongsTab(tracks, cs, accent),
+                              _buildDownloadsTab(cs, accent),
+                              _buildAlbumsTab(tracks, cs, accent),
+                              _buildArtistsTab(tracks, cs, accent),
+                              _buildPlaylistsTab(cs, accent),
+                            ],
+                          ),
                   ),
                 ],
               ),
-            ),
-          ),
-          const SizedBox(height: 16),
+              // Persistent Floating Mini-Player
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: MusicMiniPlayer(
+                  engine: _engine,
+                  appState: widget.appState,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 
-          // 2. Active Now-Playing Deck (Real AudioPlayer Controls!)
+  Widget _buildOnlineResultsList(ColorScheme cs, Color accent) {
+    if (_searchingOnline) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text('Buscando pistas online...'),
+          ],
+        ),
+      );
+    }
+
+    if (_onlineError != null && _onlineResults.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 110),
+        children: [
           StitchCard(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(20),
             child: Column(
               children: [
-                Row(
-                  children: [
-                    EditorialCoverImage(
-                      imageUrl: current.coverUrl,
-                      category: 'evento',
-                      width: 84,
-                      height: 84,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              AnimatedEqualizer(
-                                color: _isPlaying ? _kSpotifyGreen : accent,
-                                isPlaying: _isPlaying,
-                                size: 14,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                _isPlaying ? 'REPRODUCIENDO EN SALA' : 'EN PAUSA',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.6,
-                                  color: _isPlaying ? _kSpotifyGreen : cs.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            current.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 17,
-                              height: 1.2,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            current.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-
-                // Live Audio Seek Slider
-                SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 4,
-                    activeTrackColor: _kSpotifyGreen,
-                    thumbColor: Colors.white,
-                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                    overlayShape: SliderComponentShape.noOverlay,
-                  ),
-                  child: Slider(
-                    value: valMs,
-                    max: maxMs,
-                    onChanged: _duration.inMilliseconds > 0
-                        ? (v) => _player.seek(Duration(milliseconds: v.round()))
-                        : null,
-                  ),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(_fmt(_position),
-                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-                    Text(_fmt(_duration),
-                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                // Transport Controls
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      onPressed: _prevTrack,
-                      icon: const Icon(Icons.skip_previous_rounded, size: 30),
-                    ),
-                    const SizedBox(width: 14),
-                    PressScale(
-                      onTap: _loadingTrack ? null : _togglePlayPause,
-                      child: Container(
-                        width: 60,
-                        height: 60,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _kSpotifyGreen,
-                          boxShadow: [
-                            BoxShadow(
-                              color: _kSpotifyGreen.withValues(alpha: 0.35),
-                              blurRadius: 16,
-                            ),
-                          ],
-                        ),
-                        child: _loadingTrack
-                            ? const Padding(
-                                padding: EdgeInsets.all(18),
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : Icon(
-                                _isPlaying
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                color: Colors.white,
-                                size: 32,
-                              ),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    IconButton(
-                      onPressed: _nextTrack,
-                      icon: const Icon(Icons.skip_next_rounded, size: 30),
-                    ),
-                  ],
-                ),
-                if (current.isSpotify) ...[
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: () => ExternalActions.openUrl(
-                        context,
-                        current.spotifyUrl!,
-                        copiedLabel: 'Enlace de Spotify copiado.',
-                      ),
-                      icon: const Icon(Icons.open_in_new_rounded,
-                          size: 16, color: _kSpotifyGreen),
-                      label: const Text('Abrir pista completa en Spotify'),
-                    ),
-                  ),
-                ],
+                Icon(Icons.search_off_rounded, size: 36, color: cs.onSurfaceVariant),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Icon(Icons.volume_down_rounded, size: 18, color: cs.onSurfaceVariant),
-                    Expanded(
-                      child: Slider(
-                        value: _volume,
-                        activeColor: accent,
-                        onChanged: (v) {
-                          setState(() => _volume = v);
-                          _player.setVolume(v);
-                        },
-                      ),
-                    ),
-                    Icon(Icons.volume_up_rounded, size: 18, color: cs.onSurfaceVariant),
-                  ],
+                Text(
+                  _onlineError!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 20),
+        ],
+      );
+    }
 
-          // 3. Shared Room Queue
-          Row(
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 115),
+      itemCount: _onlineResults.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (_, i) {
+        final item = _onlineResults[i];
+        final track = _engine.trackFromOnlineResult(item);
+        final isCurrent = _engine.currentTrack?.id == track.id;
+        final isDownloading = _engine.isDownloading(track.id);
+        final progress = _engine.progressFor(track.id);
+        final isDownloaded = _engine.isTrackDownloaded(track.id);
+
+        return PressScale(
+          onTap: () => _engine.playOnlineResult(item),
+          child: StitchCard(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            borderColor: isCurrent
+                ? _engine.dominantColor.withValues(alpha: 0.65)
+                : null,
+            child: Row(
+              children: [
+                EditorialCoverImage(
+                  imageUrl: item.thumbnailUrl,
+                  category: 'evento',
+                  width: 52,
+                  height: 52,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          if (isCurrent) ...[
+                            AnimatedEqualizer(
+                              color: _engine.dominantColor,
+                              isPlaying: _engine.isPlaying,
+                              size: 13,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Expanded(
+                            child: Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                                color: isCurrent ? _engine.dominantColor : null,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${item.author} · ${item.formattedDuration} · ${item.badge}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                IconButton(
+                  tooltip: isDownloaded
+                      ? 'Descargada sin conexión'
+                      : 'Descargar (Premium)',
+                  onPressed: isDownloading
+                      ? null
+                      : () => PremiumDownloadGate.handleDownload(
+                            context: context,
+                            appState: widget.appState,
+                            engine: _engine,
+                            track: track,
+                          ),
+                  icon: isDownloading
+                      ? SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            value: progress,
+                            strokeWidth: 2.2,
+                            color: StitchColors.gold,
+                          ),
+                        )
+                      : Icon(
+                          isDownloaded
+                              ? Icons.download_done_rounded
+                              : (widget.appState.isPremiumActive
+                                  ? Icons.download_rounded
+                                  : Icons.workspace_premium_rounded),
+                          color: isDownloaded
+                              ? StitchColors.emerald
+                              : (widget.appState.isPremiumActive
+                                  ? accent
+                                  : StitchColors.gold),
+                          size: 22,
+                        ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildEmptyMusicCard(ColorScheme cs, Color accent) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 115),
+      children: [
+        StitchCard(
+          padding: const EdgeInsets.all(24),
+          child: Column(
             children: [
-              const Expanded(
-                child: Text(
-                  'Cola de la Sala',
-                  style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+              Icon(Icons.headphones_rounded, size: 42, color: accent),
+              const SizedBox(height: 12),
+              const Text(
+                'Tu espacio de música NEXUS',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Busca canciones online arriba para reproducir al instante, escanea la música guardada en tu teléfono o importa archivos locales.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.45,
+                  color: cs.onSurfaceVariant,
                 ),
               ),
-              Text(
-                '${_queue.length} pistas',
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              const SizedBox(height: 16),
+              StitchGlowButton(
+                label: 'Escanear música del dispositivo',
+                icon: Icons.radar_rounded,
+                onPressed: _scanLocalLibrary,
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _openAddMenu,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Importar archivo o URL'),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          for (var i = 0; i < _queue.length; i++) ...[
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHistoryCarousel({
+    required String title,
+    required List<NexusTrack> items,
+    required ColorScheme cs,
+    bool showPlayCount = false,
+  }) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 6, 2, 8),
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+          ),
+        ),
+        SizedBox(
+          height: 152,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 10),
+            itemBuilder: (_, i) {
+              final t = items[i];
+              final count = _engine.playCountFor(t.id);
+              return SizedBox(
+                width: 118,
+                child: PressScale(
+                  onTap: () => _engine.playFromList(items, i),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      EditorialCoverImage(
+                        imageUrl: t.coverUrl,
+                        category: 'evento',
+                        width: 118,
+                        height: 104,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        t.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                      Text(
+                        showPlayCount ? '$count reprod.' : t.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
+
+  Widget _buildSongsTab(List<NexusTrack> tracks, ColorScheme cs, Color accent) {
+    final recent = _engine.recentlyPlayed;
+    final most = _engine.mostPlayed;
+    if (tracks.isEmpty && recent.isEmpty) return _buildEmptyMusicCard(cs, accent);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 115),
+      children: [
+        _buildHistoryCarousel(
+          title: 'Escuchadas recientemente',
+          items: recent,
+          cs: cs,
+        ),
+        _buildHistoryCarousel(
+          title: 'Más escuchadas',
+          items: most,
+          cs: cs,
+          showPlayCount: true,
+        ),
+        if (tracks.isNotEmpty) ...[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(2, 4, 2, 8),
+            child: Text(
+              'Todas tus canciones',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+            ),
+          ),
+          for (var i = 0; i < tracks.length; i++) ...[
+            _buildTrackTile(tracks[i], tracks, i, cs, accent),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _buildTrackTile(
+    NexusTrack t,
+    List<NexusTrack> sourceList,
+    int index,
+    ColorScheme cs,
+    Color accent,
+  ) {
+    final isCurrent = _engine.currentTrack?.id == t.id;
+    final isDownloaded = _engine.isTrackDownloaded(t.id);
+    return PressScale(
+      onTap: () => _engine.playFromList(sourceList, index),
+      child: StitchCard(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        borderColor: isCurrent
+            ? _engine.dominantColor.withValues(alpha: 0.6)
+            : null,
+        child: Row(
+          children: [
+            EditorialCoverImage(
+              imageUrl: t.coverUrl,
+              category: 'evento',
+              width: 48,
+              height: 48,
+              borderRadius: BorderRadius.circular(11),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (isCurrent) ...[
+                        AnimatedEqualizer(
+                          color: _engine.dominantColor,
+                          isPlaying: _engine.isPlaying,
+                          size: 13,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Expanded(
+                        child: Text(
+                          t.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                            color: isCurrent ? _engine.dominantColor : null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      if (isDownloaded) ...[
+                        const Icon(
+                          Icons.offline_pin_rounded,
+                          size: 13,
+                          color: StitchColors.emerald,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Expanded(
+                        child: Text(
+                          '${t.artist} · ${t.album}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Favorito',
+              onPressed: () => _engine.toggleFavorite(t.id),
+              icon: Icon(
+                t.isFavorite
+                    ? Icons.favorite_rounded
+                    : Icons.favorite_border_rounded,
+                color: t.isFavorite ? accent : cs.onSurfaceVariant,
+                size: 20,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Añadir a playlist',
+              onPressed: () => _openAddToPlaylistSheet(t),
+              icon: Icon(
+                Icons.playlist_add_rounded,
+                color: cs.onSurfaceVariant,
+                size: 20,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDownloadsTab(ColorScheme cs, Color accent) {
+    final dls = _engine.downloads;
+    if (dls.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 115),
+        children: [
+          StitchCard(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              children: [
+                Icon(
+                  widget.appState.isPremiumActive
+                      ? Icons.download_for_offline_outlined
+                      : Icons.workspace_premium_rounded,
+                  size: 42,
+                  color: widget.appState.isPremiumActive
+                      ? accent
+                      : StitchColors.gold,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  widget.appState.isPremiumActive
+                      ? 'Aún no tienes descargas offline'
+                      : 'Descargas sin conexión (Premium)',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16.5,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  widget.appState.isPremiumActive
+                      ? 'Busca cualquier canción online y toca el botón de descargar para guardarla y escucharla sin internet.'
+                      : 'Activa NEXUS Premium para guardar tus pistas en almacenamiento privado y reproducirlas sin conexión.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                if (!widget.appState.isPremiumActive) ...[
+                  const SizedBox(height: 16),
+                  StitchGlowButton(
+                    label: 'Mejorar a Premium',
+                    icon: Icons.bolt_rounded,
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            PremiumCheckoutScreen(appState: widget.appState),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 115),
+      itemCount: dls.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (_, i) {
+        final t = dls[i];
+        final isCurrent = _engine.currentTrack?.id == t.id;
+        return PressScale(
+          onTap: () => _engine.playFromList(dls, i),
+          child: StitchCard(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            borderColor: isCurrent
+                ? _engine.dominantColor.withValues(alpha: 0.6)
+                : null,
+            child: Row(
+              children: [
+                EditorialCoverImage(
+                  imageUrl: t.coverUrl,
+                  category: 'evento',
+                  width: 48,
+                  height: 48,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          color: isCurrent ? _engine.dominantColor : null,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.offline_pin_rounded,
+                            size: 13,
+                            color: StitchColors.emerald,
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              '${t.artist} · Disponible sin internet',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Eliminar descarga',
+                  onPressed: () => _engine.deleteDownload(t.id),
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    color: cs.onSurfaceVariant,
+                    size: 20,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAlbumsTab(List<NexusTrack> tracks, ColorScheme cs, Color accent) {
+    if (tracks.isEmpty) return _buildEmptyMusicCard(cs, accent);
+    final grouped = <String, List<NexusTrack>>{};
+    for (final t in tracks) {
+      grouped.putIfAbsent(t.album, () => []).add(t);
+    }
+    final entries = grouped.entries.toList();
+
+    return GridView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 115),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 14,
+        childAspectRatio: 0.82,
+      ),
+      itemCount: entries.length,
+      itemBuilder: (_, i) {
+        final album = entries[i];
+        final first = album.value.first;
+        return PressScale(
+          onTap: () => _engine.playFromList(album.value, 0),
+          child: StitchCard(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: EditorialCoverImage(
+                    imageUrl: first.coverUrl,
+                    category: 'evento',
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  album.key,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13.5,
+                  ),
+                ),
+                Text(
+                  '${first.artist} · ${album.value.length} pista(s)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildArtistsTab(List<NexusTrack> tracks, ColorScheme cs, Color accent) {
+    if (tracks.isEmpty) return _buildEmptyMusicCard(cs, accent);
+    final grouped = <String, List<NexusTrack>>{};
+    for (final t in tracks) {
+      grouped.putIfAbsent(t.artist, () => []).add(t);
+    }
+    final entries = grouped.entries.toList();
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 115),
+      itemCount: entries.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (_, i) {
+        final artist = entries[i];
+        return PressScale(
+          onTap: () => _engine.playFromList(artist.value, 0),
+          child: StitchCard(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: accent.withValues(alpha: 0.16),
+                  child: Icon(Icons.person_rounded, color: accent),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        artist.key,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      Text(
+                        '${artist.value.length} pista(s) en biblioteca',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.play_arrow_rounded, color: accent),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPlaylistsTab(ColorScheme cs, Color accent) {
+    final pls = _engine.playlists;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 115),
+      children: [
+        OutlinedButton.icon(
+          onPressed: _openCreatePlaylistDialog,
+          icon: const Icon(Icons.playlist_add_rounded, size: 19),
+          label: const Text('Crear nueva playlist'),
+        ),
+        const SizedBox(height: 12),
+        if (pls.isEmpty)
+          StitchCard(
+            padding: const EdgeInsets.all(22),
+            child: Center(
+              child: Text(
+                'Crea playlists personalizadas para agrupar tus canciones favoritas.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+              ),
+            ),
+          )
+        else
+          for (final pl in pls) ...[
             PressScale(
-              onTap: () => _playIndex(i),
+              onTap: () {
+                final list = _engine.library
+                    .where((t) => pl.trackIds.contains(t.id))
+                    .toList();
+                if (list.isNotEmpty) {
+                  _engine.playFromList(list, 0);
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Esta playlist aún no tiene pistas.'),
+                    ),
+                  );
+                }
+              },
               child: StitchCard(
-                padding: const EdgeInsets.all(10),
-                borderColor: i == _currentIndex
-                    ? _kSpotifyGreen.withValues(alpha: 0.5)
-                    : null,
+                padding: const EdgeInsets.all(14),
                 child: Row(
                   children: [
-                    EditorialCoverImage(
-                      imageUrl: _queue[i].coverUrl,
-                      category: 'evento',
-                      width: 52,
-                      height: 52,
-                      borderRadius: BorderRadius.circular(10),
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(Icons.queue_music_rounded, color: accent),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -738,53 +1404,32 @@ class _MusicRoomScreenState extends State<MusicRoomScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            _queue[i].title,
+                            pl.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                              color: i == _currentIndex ? _kSpotifyGreen : cs.onSurface,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14.5,
                             ),
                           ),
                           Text(
-                            '${_queue[i].artist} · por ${_queue[i].addedBy}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                            '${pl.trackIds.length} pistas',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
                           ),
                         ],
                       ),
                     ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Votar pista',
-                      onPressed: () {
-                        setState(() {
-                          _queue[i] = _queue[i].copyWith(votes: _queue[i].votes + 1);
-                        });
-                        _persistQueue();
-                      },
-                      icon: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.thumb_up_alt_outlined,
-                              size: 15, color: cs.onSurfaceVariant),
-                          const SizedBox(width: 4),
-                          Text('${_queue[i].votes}',
-                              style: const TextStyle(
-                                  fontSize: 11.5, fontWeight: FontWeight.w700)),
-                        ],
-                      ),
-                    ),
+                    Icon(Icons.play_arrow_rounded, color: accent),
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 8),
           ],
-        ],
-      ),
+      ],
     );
   }
 }

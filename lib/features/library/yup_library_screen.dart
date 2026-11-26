@@ -1,67 +1,60 @@
 import 'dart:convert';
-import 'dart:ui';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/services/mangadex_service.dart';
 import '../../core/utils/external_actions.dart';
 import '../../core/widgets/editorial_cover_image.dart';
 import '../../core/widgets/press_scale.dart';
 import '../../core/widgets/stitch_ui.dart';
 
-/// Free Book / Manga / Light Novel / User-Linked Work item (YupManga inspired)
+/// Original NEXUS reading item supporting real local text/markdown files,
+/// local image galleries (comics/manga), remote MangaDex chapters, or links.
 class LibraryWork {
   const LibraryWork({
     required this.id,
     required this.title,
     required this.author,
-    required this.format, // 'manga' | 'book' | 'novel' | 'webtoon'
-    required this.status, // 'En emisión' | 'Completado' | 'Enlace Gratis'
-    required this.genres,
-    required this.synopsis,
-    required this.coverUrl,
-    required this.totalChapters,
+    required this.format, // 'text' | 'comic' | 'remote_comic' | 'link'
+    required this.pages, // text chunks, local image paths, or remote URLs
     this.externalUrl,
-    this.isUserLinked = false,
+    this.currentPage = 0,
+    this.bookmarks = const [],
     this.isFavorite = false,
-    this.lastReadChapter = 0,
-    this.samplePages = const [],
+    required this.addedAt,
   });
 
   final String id;
   final String title;
   final String author;
   final String format;
-  final String status;
-  final List<String> genres;
-  final String synopsis;
-  final String coverUrl;
-  final int totalChapters;
+  final List<String> pages;
   final String? externalUrl;
-  final bool isUserLinked;
+  final int currentPage;
+  final List<int> bookmarks;
   final bool isFavorite;
-  final int lastReadChapter;
-  final List<String> samplePages;
+  final DateTime addedAt;
 
   LibraryWork copyWith({
+    int? currentPage,
+    List<int>? bookmarks,
     bool? isFavorite,
-    int? lastReadChapter,
   }) {
     return LibraryWork(
       id: id,
       title: title,
       author: author,
       format: format,
-      status: status,
-      genres: genres,
-      synopsis: synopsis,
-      coverUrl: coverUrl,
-      totalChapters: totalChapters,
+      pages: pages,
       externalUrl: externalUrl,
-      isUserLinked: isUserLinked,
+      currentPage: currentPage ?? this.currentPage,
+      bookmarks: bookmarks ?? this.bookmarks,
       isFavorite: isFavorite ?? this.isFavorite,
-      lastReadChapter: lastReadChapter ?? this.lastReadChapter,
-      samplePages: samplePages,
+      addedAt: addedAt,
     );
   }
 
@@ -70,149 +63,35 @@ class LibraryWork {
         'title': title,
         'author': author,
         'format': format,
-        'status': status,
-        'genres': genres,
-        'synopsis': synopsis,
-        'coverUrl': coverUrl,
-        'totalChapters': totalChapters,
+        'pages': pages,
         'externalUrl': externalUrl,
-        'isUserLinked': isUserLinked,
+        'currentPage': currentPage,
+        'bookmarks': bookmarks,
         'isFavorite': isFavorite,
-        'lastReadChapter': lastReadChapter,
-        'samplePages': samplePages,
+        'addedAt': addedAt.toIso8601String(),
       };
 
   factory LibraryWork.fromJson(Map<String, dynamic> j) => LibraryWork(
-        id: j['id'] as String,
-        title: j['title'] as String,
-        author: (j['author'] as String?) ?? 'Autor comunitario',
-        format: (j['format'] as String?) ?? 'manga',
-        status: (j['status'] as String?) ?? 'Enlace Gratis',
-        genres: List<String>.from((j['genres'] as List?) ?? const ['Gratis']),
-        synopsis: (j['synopsis'] as String?) ?? '',
-        coverUrl: (j['coverUrl'] as String?) ?? '',
-        totalChapters: (j['totalChapters'] as num?)?.toInt() ?? 1,
+        id: (j['id'] as String?) ?? '',
+        title: (j['title'] as String?) ?? 'Documento',
+        author: (j['author'] as String?) ?? 'Archivo local',
+        format: (j['format'] as String?) ?? 'text',
+        pages: List<String>.from((j['pages'] as List?) ?? const []),
         externalUrl: j['externalUrl'] as String?,
-        isUserLinked: j['isUserLinked'] == true,
+        currentPage: (j['currentPage'] as num?)?.toInt() ?? 0,
+        bookmarks: ((j['bookmarks'] as List?) ?? const [])
+            .map((e) => (e as num).toInt())
+            .toList(),
         isFavorite: j['isFavorite'] == true,
-        lastReadChapter: (j['lastReadChapter'] as num?)?.toInt() ?? 0,
-        samplePages: List<String>.from((j['samplePages'] as List?) ?? const []),
+        addedAt:
+            DateTime.tryParse((j['addedAt'] as String?) ?? '') ?? DateTime.now(),
       );
 }
 
-const List<LibraryWork> _kStarterFreeCatalog = [
-  LibraryWork(
-    id: 'free_manga_edo',
-    title: 'Crónicas de Edo Nocturno',
-    author: 'Estudio Re:Amino · Open Manga',
-    format: 'manga',
-    status: 'En emisión',
-    genres: ['Seinen', 'Fantasía', 'Gratis'],
-    synopsis:
-        'Un joven calígrafo descubre un cuaderno de tinta luminosa capaz de abrir portales entre los barrios nocturnos del antiguo Edo y el Tokio futurista.',
-    coverUrl:
-        'https://images.unsplash.com/photo-1578632767115-351597cf2477?auto=format&fit=crop&w=900&q=80',
-    totalChapters: 12,
-    externalUrl: 'https://mangaplus.shueisha.co.jp/updates',
-    lastReadChapter: 2,
-    samplePages: [
-      'https://images.unsplash.com/photo-1542051841857-5f90071e7989?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1528360983277-13d401cdc186?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1503899036084-c55cdd92da26?auto=format&fit=crop&w=1000&q=80',
-    ],
-  ),
-  LibraryWork(
-    id: 'free_book_rashomon',
-    title: 'Rashōmon y Cuentos de Kioto',
-    author: 'Ryūnosuke Akutagawa (Dominio Público)',
-    format: 'book',
-    status: 'Completado',
-    genres: ['Clásico Japonés', 'Literatura', 'Gratis'],
-    synopsis:
-        'Relatos breves esenciales de la literatura japonesa moderna ambientados bajo la lluvia del portal Rashōmon. Lectura libre completa sin anuncios.',
-    coverUrl:
-        'https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=900&q=80',
-    totalChapters: 6,
-    externalUrl: 'https://www.gutenberg.org/',
-    samplePages: [
-      'Era un atardecer lluvioso frente al antiguo portón de Rashōmon. El sirviente esperaba a que amainara la tormenta mientras el viento arrastraba hojas secas por las escalinatas de piedra.\n\nEn aquella ciudad marcada por terremotos y silencios, cada sombra guardaba una decisión moral inesperada.',
-      'Al subir los peldaños de madera desgastada, un destello cálido se filtró por la rendija de la torre superior. Lo que encontró allí cambiaría para siempre su manera de mirar la supervivencia y la compasión.',
-    ],
-  ),
-  LibraryWork(
-    id: 'free_webtoon_neon',
-    title: 'Neon Samurai: Neo-Kansai',
-    author: 'Colectivo InkWave (Creative Commons)',
-    format: 'webtoon',
-    status: 'En emisión',
-    genres: ['Cyberpunk', 'Acción', 'Webtoon'],
-    synopsis:
-        'Lectura en formato cascada vertical optimizada para móvil. En el año 2094, mensajeros urbanos recorren azoteas iluminadas protegiendo archivos libres.',
-    coverUrl:
-        'https://images.unsplash.com/photo-1528360983277-13d401cdc186?auto=format&fit=crop&w=900&q=80',
-    totalChapters: 18,
-    externalUrl: 'https://www.webtoons.com/es/',
-    samplePages: [
-      'https://images.unsplash.com/photo-1503899036084-c55cdd92da26?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1542051841857-5f90071e7989?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=1000&q=80',
-    ],
-  ),
-  LibraryWork(
-    id: 'free_book_sun_tzu',
-    title: 'El Arte de la Guerra',
-    author: 'Sun Tzu (Dominio Público)',
-    format: 'book',
-    status: 'Completado',
-    genres: ['Filosofía', 'Estrategia', 'Gratis'],
-    synopsis:
-        'Edición limpia de lectura rápida capítulo a capítulo, ideal para sesiones cortas sin distractores.',
-    coverUrl:
-        'https://images.unsplash.com/photo-1512820790803-83ca734da794?auto=format&fit=crop&w=900&q=80',
-    totalChapters: 13,
-    externalUrl: 'https://www.gutenberg.org/ebooks/132',
-    samplePages: [
-      'Capítulo 1 — Sobre la evaluación:\n\nToda empresa importante exige observación serena, claridad de propósito y conocimiento exacto del terreno antes de dar el primer paso.',
-      'Quien comprende cuándo actuar y cuándo esperar conserva su energía intacta. La verdadera maestría consiste en resolver los desafíos con el mínimo desgaste.',
-    ],
-  ),
-  LibraryWork(
-    id: 'free_novel_starlight',
-    title: 'Crónicas de la Biblioteca Astral',
-    author: 'Novela Ligera Comunitaria',
-    format: 'novel',
-    status: 'En emisión',
-    genres: ['Novela Ligera', 'Sci-Fi', 'Gratis'],
-    synopsis:
-        'Una archivera recolecta libros perdidos de mundos paralelos en una estación orbital abierta a cualquier viajero gratuito.',
-    coverUrl:
-        'https://images.unsplash.com/photo-1532012197267-da84d127e765?auto=format&fit=crop&w=900&q=80',
-    totalChapters: 9,
-    externalUrl: 'https://openlibrary.org/',
-    samplePages: [
-      'Volumen 1 — El catálogo infinito:\n\nLas luces del pasillo central parpadearon en ámbar suave cuando llegó el primer enlace externo desde Cochabamba.',
-    ],
-  ),
-  LibraryWork(
-    id: 'free_book_frankenstein',
-    title: 'Frankenstein (Edición Clásica)',
-    author: 'Mary Shelley (Dominio Público)',
-    format: 'book',
-    status: 'Completado',
-    genres: ['Clásico', 'Misterio', 'Gratis'],
-    synopsis:
-        'La obra fundacional de la ciencia ficción moderna disponible gratis para leer directamente o enlazar desde Open Library.',
-    coverUrl:
-        'https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?auto=format&fit=crop&w=900&q=80',
-    totalChapters: 24,
-    externalUrl: 'https://www.gutenberg.org/ebooks/84',
-    samplePages: [
-      'Carta I — A la señora Saville, Inglaterra:\n\nTe alegrará saber que ningún contratiempo ha acompañado el comienzo de una expedición que tú mirabas con tan oscuros presagios.',
-    ],
-  ),
-];
-
-/// YupManga-inspired Free Library & Linker for Manga, Books, Light Novels & PDFs.
+/// NEXUS Library & Real MangaDex Reader.
+/// Tabs:
+/// - Explorar (MangaDex API pública en español: catálogo, búsqueda, capítulos y páginas reales)
+/// - Mi Biblioteca (archivos locales .txt/.md, cómics en imágenes y enlaces guardados)
 class YupLibraryScreen extends StatefulWidget {
   const YupLibraryScreen({super.key});
 
@@ -221,36 +100,65 @@ class YupLibraryScreen extends StatefulWidget {
 }
 
 class _YupLibraryScreenState extends State<YupLibraryScreen> {
-  static const _storageKey = 'reamino_yup_library_v1';
+  static const _storageKey = 'nexus_real_library_v2';
 
-  List<LibraryWork> _works = List.of(_kStarterFreeCatalog);
-  String _filter = 'all'; // 'all' | 'manga' | 'book' | 'novel' | 'fav' | 'linked'
   final _searchCtrl = TextEditingController();
+  final _mangaSearchCtrl = TextEditingController();
+
+  String _section = 'catalog'; // 'catalog' (MangaDex) | 'local' (Mi Biblioteca)
   bool _showSearch = false;
+  String _filter = 'all';
+  List<LibraryWork> _works = [];
+
+  // MangaDex live state
+  List<MangaDexItem> _mangaCatalog = [];
+  bool _loadingCatalog = true;
+  String? _catalogError;
 
   @override
   void initState() {
     super.initState();
-    _loadSaved();
+    _loadLocal();
+    _loadMangaCatalog();
   }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _mangaSearchCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _loadSaved() async {
+  Future<void> _loadMangaCatalog({String query = ''}) async {
+    setState(() {
+      _loadingCatalog = true;
+      _catalogError = null;
+    });
+    try {
+      final items = await MangaDexService.instance.fetchCatalog(query: query);
+      if (!mounted) return;
+      setState(() {
+        _mangaCatalog = items;
+        _loadingCatalog = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _catalogError = e.toString().replaceFirst('Exception: ', '');
+        _loadingCatalog = false;
+      });
+    }
+  }
+
+  Future<void> _loadLocal() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_storageKey);
     if (raw == null || raw.isEmpty) return;
     try {
-      final decoded = (jsonDecode(raw) as List)
+      final list = (jsonDecode(raw) as List)
           .map((e) => LibraryWork.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
-      if (mounted && decoded.isNotEmpty) {
-        setState(() => _works = decoded);
-      }
+      if (mounted) setState(() => _works = list);
     } catch (_) {}
   }
 
@@ -274,45 +182,249 @@ class _YupLibraryScreenState extends State<YupLibraryScreen> {
     _persist();
   }
 
-  Future<void> _openLinkNewWork() async {
-    final added = await showModalBottomSheet<LibraryWork>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => const _LinkFreeWorkSheet(),
+  Future<void> _importTextFile() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['txt', 'md'],
     );
-    if (added == null) return;
-    setState(() => _works.insert(0, added));
+    if (files.isEmpty) return;
+    final file = files.first;
+    String content = '';
+    if (!kIsWeb && file.path != null && file.path!.isNotEmpty) {
+      content = await File(file.path!).readAsString();
+    }
+    if (content.trim().isEmpty) return;
+
+    final pages = _splitIntoPages(content);
+    final title =
+        file.name.replaceAll(RegExp(r'\.(txt|md)$', caseSensitive: false), '');
+    final work = LibraryWork(
+      id: 'doc_${DateTime.now().millisecondsSinceEpoch}',
+      title: title,
+      author: 'Archivo local (${file.extension?.toUpperCase() ?? 'TXT'})',
+      format: 'text',
+      pages: pages,
+      addedAt: DateTime.now(),
+    );
+    setState(() {
+      _works.insert(0, work);
+      _section = 'local';
+    });
     await _persist();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('"${added.title}" enlazado gratis a tu biblioteca.')),
+        SnackBar(content: Text('"$title" importado (${pages.length} páginas).')),
       );
     }
+  }
+
+  Future<void> _importComicImages() async {
+    if (kIsWeb) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'La importación de imágenes locales está disponible en móvil/escritorio.',
+          ),
+        ),
+      );
+      return;
+    }
+    final files = await FilePicker.pickFiles(type: FileType.image);
+    if (files.isEmpty) return;
+    final paths = files
+        .map((f) => f.path)
+        .whereType<String>()
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (paths.isEmpty) return;
+
+    final title = files.first.name
+        .replaceAll(RegExp(r'\.[^.]+$'), '')
+        .replaceAll('_', ' ');
+    final work = LibraryWork(
+      id: 'comic_${DateTime.now().millisecondsSinceEpoch}',
+      title: title,
+      author: 'Cómic local (${paths.length} páginas)',
+      format: 'comic',
+      pages: paths,
+      addedAt: DateTime.now(),
+    );
+    setState(() {
+      _works.insert(0, work);
+      _section = 'local';
+    });
+    await _persist();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('"$title" agregado (${paths.length} páginas).')),
+      );
+    }
+  }
+
+  Future<void> _addReadingLinkDialog() async {
+    final titleCtrl = TextEditingController();
+    final authorCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Agregar enlace de lectura'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Título del libro o cómic',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: authorCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Autor o fuente (opcional)',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: urlCtrl,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'URL de lectura (HTTPS)',
+                  hintText: 'https://...',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true ||
+        titleCtrl.text.trim().isEmpty ||
+        urlCtrl.text.trim().isEmpty) {
+      return;
+    }
+    final work = LibraryWork(
+      id: 'link_${DateTime.now().millisecondsSinceEpoch}',
+      title: titleCtrl.text.trim(),
+      author: authorCtrl.text.trim().isNotEmpty
+          ? authorCtrl.text.trim()
+          : 'Enlace externo',
+      format: 'link',
+      pages: const [],
+      externalUrl: urlCtrl.text.trim(),
+      addedAt: DateTime.now(),
+    );
+    setState(() {
+      _works.insert(0, work);
+      _section = 'local';
+    });
+    await _persist();
+  }
+
+  void _openAddMenu() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Agregar a tu Biblioteca',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.description_outlined),
+                title: const Text('Importar archivo de texto (.txt / .md)'),
+                subtitle: const Text('Se divide en páginas para leer sin conexión'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _importTextFile();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('Importar páginas de cómic (imágenes)'),
+                subtitle: const Text('Lee en modo vertical u horizontal'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _importComicImages();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.add_link_rounded),
+                title: const Text('Guardar enlace de lectura'),
+                subtitle: const Text('Guarda tus recursos de lectura web'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _addReadingLinkDialog();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<String> _splitIntoPages(String raw) {
+    const chunkSize = 1800;
+    final clean = raw.replaceAll('\r\n', '\n').trim();
+    if (clean.length <= chunkSize) return [clean];
+    final pages = <String>[];
+    var start = 0;
+    while (start < clean.length) {
+      var end = (start + chunkSize).clamp(0, clean.length);
+      if (end < clean.length) {
+        final breakIdx = clean.lastIndexOf('\n', end);
+        if (breakIdx > start + 400) end = breakIdx;
+      }
+      pages.add(clean.substring(start, end).trim());
+      start = end;
+    }
+    return pages.where((p) => p.isNotEmpty).toList();
+  }
+
+  void _openWork(LibraryWork w) {
+    if (w.format == 'link' && w.externalUrl != null) {
+      ExternalActions.openUrl(context, w.externalUrl!);
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => NexusReaderScreen(
+          work: w,
+          onUpdate: _updateWork,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final accent = StitchColors.accent(context);
-    final q = _searchCtrl.text.trim().toLowerCase();
-
-    final filtered = _works.where((w) {
-      if (_filter == 'manga' && w.format != 'manga' && w.format != 'webtoon') {
-        return false;
-      }
-      if (_filter == 'book' && w.format != 'book') return false;
-      if (_filter == 'novel' && w.format != 'novel') return false;
-      if (_filter == 'fav' && !w.isFavorite) return false;
-      if (_filter == 'linked' && !w.isUserLinked) return false;
-      if (q.isNotEmpty &&
-          !w.title.toLowerCase().contains(q) &&
-          !w.author.toLowerCase().contains(q)) {
-        return false;
-      }
-      return true;
-    }).toList();
-
-    final continueWork = _works.where((w) => w.lastReadChapter > 0).firstOrNull;
 
     return Scaffold(
       appBar: AppBar(
@@ -320,191 +432,145 @@ class _YupLibraryScreenState extends State<YupLibraryScreen> {
           children: [
             StitchSparkMark(size: 24),
             SizedBox(width: 8),
-            Text('Biblioteca Gratis',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+            Flexible(
+              child: Text(
+                'Biblioteca y Lector',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+              ),
+            ),
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Buscar',
-            onPressed: () => setState(() => _showSearch = !_showSearch),
-            icon: Icon(_showSearch ? Icons.close_rounded : Icons.search_rounded,
-                size: 21),
-          ),
+          if (_section == 'local')
+            IconButton(
+              tooltip: 'Buscar en biblioteca',
+              onPressed: () => setState(() => _showSearch = !_showSearch),
+              icon: Icon(
+                _showSearch ? Icons.close_rounded : Icons.search_rounded,
+                size: 21,
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: StitchGlowButton(
-              label: 'Enlazar',
-              icon: Icons.add_link_rounded,
+              label: 'Importar',
+              icon: Icons.add_rounded,
               expand: false,
               height: 36,
-              onPressed: _openLinkNewWork,
+              onPressed: _openAddMenu,
             ),
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+      body: Column(
         children: [
-          if (_showSearch) ...[
-            TextField(
-              controller: _searchCtrl,
-              autofocus: true,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                hintText: 'Buscar manga, libro, autor o enlace...',
-                prefixIcon: Icon(Icons.search_rounded, size: 19),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-
-          // 1. YupManga Resume Reading Card
-          if (continueWork != null && _filter == 'all' && q.isEmpty) ...[
-            PressScale(
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => YupReaderScreen(
-                    work: continueWork,
-                    initialChapter: continueWork.lastReadChapter,
-                    onChapterRead: (ch) =>
-                        _updateWork(continueWork.copyWith(lastReadChapter: ch)),
-                  ),
-                ),
-              ),
-              child: StitchCard(
-                padding: const EdgeInsets.all(12),
-                borderColor: accent.withValues(alpha: 0.35),
-                child: Row(
-                  children: [
-                    EditorialCoverImage(
-                      imageUrl: continueWork.coverUrl,
-                      category: continueWork.format,
-                      width: 56,
-                      height: 76,
-                      borderRadius: BorderRadius.circular(10),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(
+                    value: 'catalog',
+                    icon: Icon(Icons.explore_outlined, size: 16),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Manga en Español'),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'SEGUIR LEYENDO',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.7,
-                              color: accent,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            continueWork.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Capítulo ${continueWork.lastReadChapter} de ${continueWork.totalChapters}',
-                            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                          ),
-                          const SizedBox(height: 7),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: LinearProgressIndicator(
-                              value: (continueWork.lastReadChapter /
-                                      continueWork.totalChapters.clamp(1, 999))
-                                  .clamp(0.05, 1.0),
-                              minHeight: 4,
-                              backgroundColor: StitchColors.subtleBg(context),
-                              color: accent,
-                            ),
-                          ),
-                        ],
-                      ),
+                  ),
+                  ButtonSegment(
+                    value: 'local',
+                    icon: Icon(Icons.folder_outlined, size: 16),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Mis Archivos'),
                     ),
-                    const SizedBox(width: 10),
-                    Icon(Icons.play_circle_filled_rounded, color: accent, size: 34),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // 2. Clean Category Filter Pills (YupManga style)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                StitchFilterPill(
-                  label: 'Todo',
-                  selected: _filter == 'all',
-                  onTap: () => setState(() => _filter = 'all'),
-                ),
-                const SizedBox(width: 8),
-                StitchFilterPill(
-                  label: 'Manga & Webtoon',
-                  selected: _filter == 'manga',
-                  onTap: () => setState(() => _filter = 'manga'),
-                ),
-                const SizedBox(width: 8),
-                StitchFilterPill(
-                  label: 'Libros Gratis',
-                  selected: _filter == 'book',
-                  onTap: () => setState(() => _filter = 'book'),
-                ),
-                const SizedBox(width: 8),
-                StitchFilterPill(
-                  label: 'Novelas',
-                  selected: _filter == 'novel',
-                  onTap: () => setState(() => _filter = 'novel'),
-                ),
-                const SizedBox(width: 8),
-                StitchFilterPill(
-                  label: 'Favoritos',
-                  selected: _filter == 'fav',
-                  onTap: () => setState(() => _filter = 'fav'),
-                ),
-                const SizedBox(width: 8),
-                StitchFilterPill(
-                  label: 'Mis Enlaces',
-                  selected: _filter == 'linked',
-                  onTap: () => setState(() => _filter = 'linked'),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // 3. Clean 2-Column 2:3 Poster Cover Grid (YupManga Signature Layout)
-          if (filtered.isEmpty)
-            StitchCard(
-              padding: const EdgeInsets.all(26),
-              child: Column(
-                children: [
-                  Icon(Icons.auto_stories_outlined, size: 36, color: accent),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Aún no hay títulos aquí',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Enlaza tus libros, mangas o PDFs gratuitos y léelos sin distractores.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 14),
-                  StitchGlowButton(
-                    label: 'Enlazar libro o manga gratis',
-                    icon: Icons.add_link_rounded,
-                    onPressed: _openLinkNewWork,
                   ),
                 ],
+                selected: {_section},
+                onSelectionChanged: (s) => setState(() => _section = s.first),
+              ),
+            ),
+          ),
+          Expanded(
+            child: _section == 'catalog'
+                ? _buildMangaDexCatalog(cs, accent)
+                : _buildLocalLibrary(cs, accent),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMangaDexCatalog(ColorScheme cs, Color accent) {
+    return RefreshIndicator(
+      onRefresh: () => _loadMangaCatalog(query: _mangaSearchCtrl.text),
+      color: accent,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
+        children: [
+          TextField(
+            controller: _mangaSearchCtrl,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (v) => _loadMangaCatalog(query: v),
+            decoration: InputDecoration(
+              hintText: 'Buscar manga en español...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              suffixIcon: _mangaSearchCtrl.text.isNotEmpty
+                  ? IconButton(
+                      onPressed: () {
+                        _mangaSearchCtrl.clear();
+                        _loadMangaCatalog();
+                      },
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    )
+                  : IconButton(
+                      onPressed: () =>
+                          _loadMangaCatalog(query: _mangaSearchCtrl.text),
+                      icon: const Icon(Icons.arrow_forward_rounded, size: 19),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (_loadingCatalog)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 64),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_catalogError != null)
+            StitchCard(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                children: [
+                  const Icon(Icons.cloud_off_rounded, size: 36),
+                  const SizedBox(height: 10),
+                  Text(
+                    _catalogError!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: () =>
+                        _loadMangaCatalog(query: _mangaSearchCtrl.text),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: const Text('Reintentar'),
+                  ),
+                ],
+              ),
+            )
+          else if (_mangaCatalog.isEmpty)
+            StitchCard(
+              padding: const EdgeInsets.all(24),
+              child: Center(
+                child: Text(
+                  'No se encontraron títulos en español para esta búsqueda.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: cs.onSurfaceVariant),
+                ),
               ),
             )
           else
@@ -517,23 +583,13 @@ class _YupLibraryScreenState extends State<YupLibraryScreen> {
                 crossAxisSpacing: 12,
                 childAspectRatio: 0.62,
               ),
-              itemCount: filtered.length,
+              itemCount: _mangaCatalog.length,
               itemBuilder: (_, i) {
-                final w = filtered[i];
-                final formatLabel = switch (w.format) {
-                  'manga' => 'MANGA',
-                  'webtoon' => 'WEBTOON',
-                  'novel' => 'NOVELA',
-                  _ => 'LIBRO',
-                };
+                final item = _mangaCatalog[i];
                 return PressScale(
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => YupWorkDetailScreen(
-                        work: w,
-                        onUpdate: _updateWork,
-                        onDelete: w.isUserLinked ? () => _deleteWork(w.id) : null,
-                      ),
+                      builder: (_) => MangaDexDetailScreen(manga: item),
                     ),
                   ),
                   child: Column(
@@ -541,77 +597,36 @@ class _YupLibraryScreenState extends State<YupLibraryScreen> {
                     children: [
                       Expanded(
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(14),
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
                               EditorialCoverImage(
-                                imageUrl: w.coverUrl,
-                                category: w.format,
-                              ),
-                              const DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    stops: [0.55, 1.0],
-                                    colors: [Colors.transparent, Color(0xCC0F0F11)],
-                                  ),
-                                ),
+                                imageUrl: item.coverUrl,
+                                category: 'anime',
+                                httpHeaders: MangaDexService.imageHeaders,
                               ),
                               Positioned(
                                 left: 8,
                                 top: 8,
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 7, vertical: 3),
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: Colors.black.withValues(alpha: 0.72),
                                     borderRadius: BorderRadius.circular(7),
                                   ),
                                   child: Text(
-                                    formatLabel,
-                                    style: TextStyle(
-                                      color: accent,
-                                      fontSize: 9.5,
+                                    item.status == 'completed'
+                                        ? 'COMPLETO'
+                                        : 'EN EMISIÓN',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9,
                                       fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.5,
                                     ),
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                right: 6,
-                                top: 6,
-                                child: GestureDetector(
-                                  onTap: () =>
-                                      _updateWork(w.copyWith(isFavorite: !w.isFavorite)),
-                                  child: Container(
-                                    width: 30,
-                                    height: 30,
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.6),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      w.isFavorite
-                                          ? Icons.favorite_rounded
-                                          : Icons.favorite_border_rounded,
-                                      size: 15,
-                                      color: w.isFavorite ? StitchColors.rose : Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                left: 8,
-                                bottom: 8,
-                                child: Text(
-                                  '${w.totalChapters} cap.',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ),
@@ -619,20 +634,27 @@ class _YupLibraryScreenState extends State<YupLibraryScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 7),
+                      const SizedBox(height: 6),
                       Text(
-                        w.title,
-                        maxLines: 1,
+                        item.title,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 13.5),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          height: 1.2,
+                        ),
                       ),
-                      Text(
-                        w.author,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                      ),
+                      if (item.tags.isNotEmpty)
+                        Text(
+                          item.tags.take(2).join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
                     ],
                   ),
                 );
@@ -642,474 +664,511 @@ class _YupLibraryScreenState extends State<YupLibraryScreen> {
       ),
     );
   }
+
+  Widget _buildLocalLibrary(ColorScheme cs, Color accent) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = _works.where((w) {
+      if (_filter == 'text' && w.format != 'text') return false;
+      if (_filter == 'comic' && w.format != 'comic') return false;
+      if (_filter == 'link' && w.format != 'link') return false;
+      if (_filter == 'fav' && !w.isFavorite) return false;
+      if (q.isNotEmpty &&
+          !w.title.toLowerCase().contains(q) &&
+          !w.author.toLowerCase().contains(q)) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 36),
+      children: [
+        if (_showSearch) ...[
+          TextField(
+            controller: _searchCtrl,
+            autofocus: true,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: 'Buscar en tus archivos y enlaces...',
+              prefixIcon: Icon(Icons.search_rounded, size: 19),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              StitchFilterPill(
+                label: 'Todo',
+                selected: _filter == 'all',
+                onTap: () => setState(() => _filter = 'all'),
+              ),
+              const SizedBox(width: 8),
+              StitchFilterPill(
+                label: 'Lectura (.txt / .md)',
+                selected: _filter == 'text',
+                onTap: () => setState(() => _filter = 'text'),
+              ),
+              const SizedBox(width: 8),
+              StitchFilterPill(
+                label: 'Cómics',
+                selected: _filter == 'comic',
+                onTap: () => setState(() => _filter = 'comic'),
+              ),
+              const SizedBox(width: 8),
+              StitchFilterPill(
+                label: 'Enlaces',
+                selected: _filter == 'link',
+                onTap: () => setState(() => _filter = 'link'),
+              ),
+              const SizedBox(width: 8),
+              StitchFilterPill(
+                label: 'Favoritos',
+                selected: _filter == 'fav',
+                onTap: () => setState(() => _filter = 'fav'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (filtered.isEmpty)
+          StitchCard(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              children: [
+                Icon(Icons.auto_stories_outlined, size: 38, color: accent),
+                const SizedBox(height: 12),
+                const Text(
+                  'Aún no importaste archivos locales',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Importa archivos (.txt, .md o páginas de cómic en imágenes) o guarda enlaces para leer en modo vertical u horizontal con marcadores.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                StitchGlowButton(
+                  label: 'Importar archivo o enlace',
+                  icon: Icons.upload_file_rounded,
+                  onPressed: _openAddMenu,
+                ),
+              ],
+            ),
+          )
+        else
+          for (final w in filtered) ...[
+            PressScale(
+              onTap: () => _openWork(w),
+              child: StitchCard(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 58,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        w.format == 'comic'
+                            ? Icons.collections_outlined
+                            : w.format == 'link'
+                                ? Icons.link_rounded
+                                : Icons.menu_book_rounded,
+                        color: accent,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            w.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            w.pages.isNotEmpty
+                                ? '${w.author} · Pág. ${w.currentPage + 1}/${w.pages.length}'
+                                : w.author,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          if (w.bookmarks.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '${w.bookmarks.length} marcador(es) guardado(s)',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: accent,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Favorito',
+                      onPressed: () =>
+                          _updateWork(w.copyWith(isFavorite: !w.isFavorite)),
+                      icon: Icon(
+                        w.isFavorite
+                            ? Icons.bookmark_rounded
+                            : Icons.bookmark_border_rounded,
+                        color: w.isFavorite ? accent : cs.onSurfaceVariant,
+                        size: 20,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Eliminar',
+                      onPressed: () => _deleteWork(w.id),
+                      icon: Icon(
+                        Icons.delete_outline_rounded,
+                        color: cs.onSurfaceVariant,
+                        size: 20,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+      ],
+    );
+  }
 }
 
-/// YupManga-style Series / Book Detail Page with Chapter List & External Free Link
-class YupWorkDetailScreen extends StatefulWidget {
-  const YupWorkDetailScreen({
-    super.key,
-    required this.work,
-    required this.onUpdate,
-    this.onDelete,
-  });
+/// MangaDex Title Detail & Chapters Screen
+class MangaDexDetailScreen extends StatefulWidget {
+  const MangaDexDetailScreen({super.key, required this.manga});
 
-  final LibraryWork work;
-  final ValueChanged<LibraryWork> onUpdate;
-  final VoidCallback? onDelete;
+  final MangaDexItem manga;
 
   @override
-  State<YupWorkDetailScreen> createState() => _YupWorkDetailScreenState();
+  State<MangaDexDetailScreen> createState() => _MangaDexDetailScreenState();
 }
 
-class _YupWorkDetailScreenState extends State<YupWorkDetailScreen> {
-  late LibraryWork _w;
+class _MangaDexDetailScreenState extends State<MangaDexDetailScreen> {
+  List<MangaDexChapter> _chapters = [];
+  bool _loading = true;
+  bool _openingChapter = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _w = widget.work;
+    _loadChapters();
   }
 
-  void _openChapter(int ch) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => YupReaderScreen(
-          work: _w,
-          initialChapter: ch,
-          onChapterRead: (doneCh) {
-            final updated = _w.copyWith(lastReadChapter: doneCh);
-            setState(() => _w = updated);
-            widget.onUpdate(updated);
-          },
+  Future<void> _loadChapters() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await MangaDexService.instance.fetchChapters(widget.manga.id);
+      if (!mounted) return;
+      setState(() {
+        _chapters = list;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _openChapterAt(int chapterIndex) async {
+    if (_openingChapter ||
+        chapterIndex < 0 ||
+        chapterIndex >= _chapters.length) {
+      return;
+    }
+    final ch = _chapters[chapterIndex];
+    setState(() => _openingChapter = true);
+    try {
+      final pageUrls = await MangaDexService.instance.fetchChapterPages(ch.id);
+      if (!mounted) return;
+      setState(() => _openingChapter = false);
+      if (pageUrls.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Este capítulo no tiene páginas alojadas disponibles.'),
+          ),
+        );
+        return;
+      }
+
+      final work = LibraryWork(
+        id: 'md_${ch.id}',
+        title: '${widget.manga.title} · ${ch.displayLabel}',
+        author: 'MangaDex (${ch.language.toUpperCase()})',
+        format: 'remote_comic',
+        pages: pageUrls,
+        addedAt: DateTime.now(),
+      );
+
+      final navAction = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => NexusReaderScreen(
+            work: work,
+            initialHorizontal: false, // Webtoon vertical default for manga
+            hasPreviousChapter: chapterIndex > 0,
+            hasNextChapter: chapterIndex < _chapters.length - 1,
+            onUpdate: (_) {},
+          ),
         ),
-      ),
-    );
-  }
+      );
 
-  Future<void> _openExternalLink() async {
-    final url = _w.externalUrl?.trim();
-    if (url == null || url.isEmpty) return;
-    await ExternalActions.openUrl(
-      context,
-      url,
-      copiedLabel: 'Enlace gratuito copiado: $url',
-    );
+      if (!mounted) return;
+      if (navAction == 'next') {
+        _openChapterAt(chapterIndex + 1);
+      } else if (navAction == 'prev') {
+        _openChapterAt(chapterIndex - 1);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _openingChapter = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final accent = StitchColors.accent(context);
-    final nextChapter = (_w.lastReadChapter + 1).clamp(1, _w.totalChapters);
+    final m = widget.manga;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_w.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          IconButton(
-            tooltip: 'Favorito',
-            onPressed: () {
-              final next = _w.copyWith(isFavorite: !_w.isFavorite);
-              setState(() => _w = next);
-              widget.onUpdate(next);
-            },
-            icon: Icon(
-              _w.isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-              color: _w.isFavorite ? StitchColors.rose : null,
-            ),
-          ),
-          if (widget.onDelete != null)
-            IconButton(
-              tooltip: 'Eliminar enlace',
-              onPressed: () {
-                widget.onDelete!();
-                Navigator.pop(context);
-              },
-              icon: const Icon(Icons.delete_outline_rounded, color: StitchColors.rose),
-            ),
-        ],
+        title: Text(
+          m.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+        ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+      body: Stack(
         children: [
-          // Blurred Backdrop + Vertical 2:3 Cover Header
-          ClipRRect(
-            borderRadius: BorderRadius.circular(22),
-            child: SizedBox(
-              height: 224,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                    child: EditorialCoverImage(
-                      imageUrl: _w.coverUrl,
-                      category: _w.format,
+          RefreshIndicator(
+            onRefresh: _loadChapters,
+            color: accent,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    EditorialCoverImage(
+                      imageUrl: m.coverUrl,
+                      category: 'anime',
+                      width: 112,
+                      height: 162,
+                      borderRadius: BorderRadius.circular(14),
+                      httpHeaders: MangaDexService.imageHeaders,
                     ),
-                  ),
-                  Container(color: Colors.black.withValues(alpha: 0.62)),
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      children: [
-                        EditorialCoverImage(
-                          imageUrl: _w.coverUrl,
-                          category: _w.format,
-                          width: 118,
-                          height: 178,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            m.title,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 18,
+                              height: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
                             children: [
                               StitchBadge(
-                                label: '${_w.status} · 100% Gratis',
-                                color: StitchColors.emerald,
+                                label: m.status == 'completed'
+                                    ? 'COMPLETO'
+                                    : 'EN EMISIÓN',
+                                color: accent,
                               ),
-                              const SizedBox(height: 8),
-                              Text(
-                                _w.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 18,
-                                  height: 1.2,
+                              if (m.year != null)
+                                StitchBadge(
+                                  label: '${m.year}',
+                                  color: StitchColors.indigo,
                                 ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _w.author,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white70, fontSize: 12.5),
-                              ),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: _w.genres.take(3).map((g) {
-                                  return Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      g,
-                                      style: const TextStyle(
-                                          color: Colors.white, fontSize: 10.5),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
                             ],
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Action Row
-          Row(
-            children: [
-              Expanded(
-                flex: 3,
-                child: StitchGlowButton(
-                  label: _w.lastReadChapter > 0
-                      ? 'Continuar Cap. $nextChapter'
-                      : 'Empezar a leer',
-                  icon: Icons.menu_book_rounded,
-                  onPressed: () => _openChapter(nextChapter),
-                ),
-              ),
-              if (_w.externalUrl != null && _w.externalUrl!.isNotEmpty) ...[
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: OutlinedButton.icon(
-                    onPressed: _openExternalLink,
-                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                    label: const Text('Enlace'),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 18),
-
-          // Synopsis
-          const Text('Sinopsis', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
-          const SizedBox(height: 6),
-          Text(
-            _w.synopsis.isNotEmpty
-                ? _w.synopsis
-                : 'Obra gratuita disponible en tu biblioteca personal.',
-            style: TextStyle(fontSize: 13.5, height: 1.5, color: cs.onSurfaceVariant),
-          ),
-          const SizedBox(height: 20),
-
-          // Chapter List
-          Text(
-            'Capítulos (${_w.totalChapters})',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
-          ),
-          const SizedBox(height: 10),
-          for (var ch = 1; ch <= _w.totalChapters; ch++) ...[
-            PressScale(
-              onTap: () => _openChapter(ch),
-              child: StitchCard(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                child: Row(
-                  children: [
-                    Icon(
-                      ch <= _w.lastReadChapter
-                          ? Icons.check_circle_rounded
-                          : Icons.play_circle_outline_rounded,
-                      size: 20,
-                      color: ch <= _w.lastReadChapter ? StitchColors.emerald : accent,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'Capítulo $ch',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: ch <= _w.lastReadChapter ? cs.onSurfaceVariant : cs.onSurface,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      ch <= _w.lastReadChapter ? 'Leído' : 'Leer gratis',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: ch <= _w.lastReadChapter ? StitchColors.emerald : accent,
+                          if (m.tags.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              m.tags.join(' · '),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                          if (_chapters.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            StitchGlowButton(
+                              label: 'Leer Cap. ${_chapters.first.chapter.isNotEmpty ? _chapters.first.chapter : '1'}',
+                              icon: Icons.play_arrow_rounded,
+                              height: 40,
+                              onPressed: () => _openChapterAt(0),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ],
                 ),
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// YupManga-style Distraction-Free Full-Screen Reader (Cascade Manga + Typographic Book)
-class YupReaderScreen extends StatefulWidget {
-  const YupReaderScreen({
-    super.key,
-    required this.work,
-    required this.initialChapter,
-    required this.onChapterRead,
-  });
-
-  final LibraryWork work;
-  final int initialChapter;
-  final ValueChanged<int> onChapterRead;
-
-  @override
-  State<YupReaderScreen> createState() => _YupReaderScreenState();
-}
-
-class _YupReaderScreenState extends State<YupReaderScreen> {
-  late int _chapter;
-  bool _showChrome = true;
-  double _fontSize = 16.5;
-  int _paperTheme = 0; // 0 Dark Obsidian | 1 Sepia | 2 Light Paper
-
-  @override
-  void initState() {
-    super.initState();
-    _chapter = widget.initialChapter;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      widget.onChapterRead(_chapter);
-    });
-  }
-
-  void _goChapter(int next) {
-    if (next < 1 || next > widget.work.totalChapters) return;
-    setState(() => _chapter = next);
-    widget.onChapterRead(next);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isVisualManga =
-        widget.work.format == 'manga' || widget.work.format == 'webtoon';
-    final bg = switch (_paperTheme) {
-      1 => const Color(0xFFF4ECD8),
-      2 => const Color(0xFFFAFAFC),
-      _ => const Color(0xFF0C0C0E),
-    };
-    final fg = _paperTheme == 0 ? const Color(0xFFE4E4E7) : const Color(0xFF1F1F23);
-    final pages = widget.work.samplePages;
-
-    return Scaffold(
-      backgroundColor: bg,
-      body: Stack(
-        children: [
-          GestureDetector(
-            onTap: () => setState(() => _showChrome = !_showChrome),
-            child: isVisualManga
-                ? ListView.builder(
-                    padding: const EdgeInsets.symmetric(vertical: 84),
-                    itemCount: pages.isNotEmpty ? pages.length : 3,
-                    itemBuilder: (_, i) {
-                      final imgUrl = pages.isNotEmpty
-                          ? pages[i % pages.length]
-                          : widget.work.coverUrl;
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: EditorialCoverImage(
-                          imageUrl: imgUrl,
-                          category: widget.work.format,
-                          width: double.infinity,
-                          height: 460,
-                        ),
-                      );
-                    },
-                  )
-                : ListView(
-                    padding: const EdgeInsets.fromLTRB(22, 96, 22, 110),
-                    children: [
-                      Text(
-                        '${widget.work.title} · Capítulo $_chapter',
-                        style: TextStyle(
-                          color: StitchColors.accent(context),
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      for (final para in (pages.isNotEmpty
-                          ? pages
-                          : [
-                              widget.work.synopsis.isNotEmpty
-                                  ? widget.work.synopsis
-                                  : 'Usa el botón de enlace superior para abrir el documento externo completo o continúa leyendo las notas del capítulo $_chapter.',
-                            ])) ...[
-                        Text(
-                          para,
-                          style: TextStyle(
-                            color: fg,
-                            fontSize: _fontSize,
-                            height: 1.75,
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-                      ],
-                    ],
+                const SizedBox(height: 14),
+                Text(
+                  m.description,
+                  maxLines: 5,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: cs.onSurfaceVariant,
                   ),
-          ),
-
-          // Immersive Top Bar (auto-hides on tap like YupManga)
-          if (_showChrome)
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: Container(
-                color: const Color(0xE0121215),
-                child: SafeArea(
-                  bottom: false,
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Capítulos en Español',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                        ),
                       ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    ),
+                    if (!_loading)
+                      Text(
+                        '${_chapters.length} disponibles',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (_loading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 40),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (_error != null)
+                  StitchCard(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      children: [
+                        Text(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 10),
+                        FilledButton(
+                          onPressed: _loadChapters,
+                          child: const Text('Reintentar'),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (_chapters.isEmpty)
+                  StitchCard(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(
+                      'No hay capítulos alojados disponibles en español para este título.',
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    ),
+                  )
+                else
+                  for (var i = 0; i < _chapters.length; i++) ...[
+                    PressScale(
+                      onTap: () => _openChapterAt(i),
+                      child: StitchCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        child: Row(
                           children: [
-                            Text(
-                              widget.work.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14.5),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _chapters[i].displayLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${_chapters[i].language.toUpperCase()} · ${_chapters[i].pagesCount} páginas',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                            Text(
-                              'Capítulo $_chapter de ${widget.work.totalChapters} · Toca el centro para pantalla completa',
-                              style: const TextStyle(color: Colors.white60, fontSize: 11),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: cs.onSurfaceVariant,
                             ),
                           ],
                         ),
                       ),
-                      if (!isVisualManga) ...[
-                        IconButton(
-                          tooltip: 'Reducir letra',
-                          onPressed: () => setState(
-                            () => _fontSize = (_fontSize - 1.5).clamp(13, 24),
-                          ),
-                          icon: const Icon(Icons.text_decrease_rounded,
-                              color: Colors.white, size: 19),
-                        ),
-                        IconButton(
-                          tooltip: 'Aumentar letra',
-                          onPressed: () => setState(
-                            () => _fontSize = (_fontSize + 1.5).clamp(13, 24),
-                          ),
-                          icon: const Icon(Icons.text_increase_rounded,
-                              color: Colors.white, size: 19),
-                        ),
-                        IconButton(
-                          tooltip: 'Fondo de lectura',
-                          onPressed: () =>
-                              setState(() => _paperTheme = (_paperTheme + 1) % 3),
-                          icon: const Icon(Icons.contrast_rounded,
-                              color: Colors.white, size: 19),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+              ],
             ),
-
-          // Immersive Bottom Chapter Dock
-          if (_showChrome)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: StitchStickyGlassBar(
-                child: Row(
+          ),
+          if (_openingChapter)
+            Container(
+              color: Colors.black.withValues(alpha: 0.55),
+              child: const Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    OutlinedButton(
-                      onPressed: _chapter > 1 ? () => _goChapter(_chapter - 1) : null,
-                      child: const Text('Anterior'),
-                    ),
-                    Expanded(
-                      child: Text(
-                        'Cap. $_chapter / ${widget.work.totalChapters}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    FilledButton(
-                      onPressed: _chapter < widget.work.totalChapters
-                          ? () => _goChapter(_chapter + 1)
-                          : null,
-                      child: const Text('Siguiente'),
+                    CircularProgressIndicator(),
+                    SizedBox(height: 12),
+                    Text(
+                      'Cargando páginas del capítulo...',
+                      style: TextStyle(color: Colors.white),
                     ),
                   ],
                 ),
@@ -1121,171 +1180,412 @@ class _YupReaderScreenState extends State<YupReaderScreen> {
   }
 }
 
-/// Free External Book / Manga / PDF Linker Bottom Sheet
-class _LinkFreeWorkSheet extends StatefulWidget {
-  const _LinkFreeWorkSheet();
+/// Minimalist, distraction-free NEXUS Reader with Vertical (Webtoon) / Horizontal (Paginated)
+/// modes, per-image loading & retry handling, font size controls, and persistent bookmarks.
+class NexusReaderScreen extends StatefulWidget {
+  const NexusReaderScreen({
+    super.key,
+    required this.work,
+    required this.onUpdate,
+    this.initialHorizontal = true,
+    this.hasPreviousChapter = false,
+    this.hasNextChapter = false,
+  });
+
+  final LibraryWork work;
+  final ValueChanged<LibraryWork> onUpdate;
+  final bool initialHorizontal;
+  final bool hasPreviousChapter;
+  final bool hasNextChapter;
 
   @override
-  State<_LinkFreeWorkSheet> createState() => _LinkFreeWorkSheetState();
+  State<NexusReaderScreen> createState() => _NexusReaderScreenState();
 }
 
-class _LinkFreeWorkSheetState extends State<_LinkFreeWorkSheet> {
-  final _titleCtrl = TextEditingController();
-  final _authorCtrl = TextEditingController();
-  final _urlCtrl = TextEditingController();
-  final _coverCtrl = TextEditingController();
-  final _chaptersCtrl = TextEditingController(text: '10');
-  final _synopsisCtrl = TextEditingController();
-  String _format = 'manga';
+class _NexusReaderScreenState extends State<NexusReaderScreen> {
+  late LibraryWork _work;
+  late PageController _pageCtrl;
+  late bool _horizontalMode;
+  double _fontSize = 16.5;
+  int _readerTheme = 0; // 0 dark | 1 sepia | 2 light
+
+  @override
+  void initState() {
+    super.initState();
+    _work = widget.work;
+    _horizontalMode = widget.initialHorizontal;
+    _pageCtrl = PageController(initialPage: _work.currentPage);
+  }
 
   @override
   void dispose() {
-    _titleCtrl.dispose();
-    _authorCtrl.dispose();
-    _urlCtrl.dispose();
-    _coverCtrl.dispose();
-    _chaptersCtrl.dispose();
-    _synopsisCtrl.dispose();
+    _pageCtrl.dispose();
     super.dispose();
   }
 
-  void _save() {
-    final title = _titleCtrl.text.trim();
-    if (title.length < 2) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Escribe el título del libro o manga.')),
-      );
-      return;
-    }
-    final cover = _coverCtrl.text.trim().isNotEmpty
-        ? _coverCtrl.text.trim()
-        : EditorialCoverImage.curatedUrlForCategory(_format);
-    final work = LibraryWork(
-      id: 'link_${DateTime.now().millisecondsSinceEpoch}',
-      title: title,
-      author: _authorCtrl.text.trim().isNotEmpty
-          ? _authorCtrl.text.trim()
-          : 'Enlace Comunitario',
-      format: _format,
-      status: 'Enlace Gratis',
-      genres: [_format.toUpperCase(), 'Gratis'],
-      synopsis: _synopsisCtrl.text.trim().isNotEmpty
-          ? _synopsisCtrl.text.trim()
-          : 'Libro o manga enlazado gratuitamente por ti.',
-      coverUrl: cover,
-      totalChapters: int.tryParse(_chaptersCtrl.text.trim())?.clamp(1, 999) ?? 10,
-      externalUrl: _urlCtrl.text.trim().isNotEmpty ? _urlCtrl.text.trim() : null,
-      isUserLinked: true,
-    );
-    Navigator.pop(context, work);
+  void _setPage(int index) {
+    if (index == _work.currentPage) return;
+    final next = _work.copyWith(currentPage: index);
+    setState(() => _work = next);
+    widget.onUpdate(next);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          18,
-          20,
-          MediaQuery.of(context).viewInsets.bottom + 24,
+  void _toggleBookmark() {
+    final page = _work.currentPage;
+    final list = List<int>.from(_work.bookmarks);
+    if (list.contains(page)) {
+      list.remove(page);
+    } else {
+      list.add(page);
+      list.sort();
+    }
+    final next = _work.copyWith(bookmarks: list);
+    setState(() => _work = next);
+    widget.onUpdate(next);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          list.contains(page)
+              ? 'Marcador guardado en página ${page + 1}.'
+              : 'Marcador quitado de página ${page + 1}.',
         ),
+        duration: const Duration(milliseconds: 1100),
+      ),
+    );
+  }
+
+  void _openBookmarksSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Enlazar Libro o Manga Gratis',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17.5),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Agrega cualquier enlace gratuito (manga, PDF, novela ligera o libro público) a tu biblioteca.',
-                style: TextStyle(
-                    fontSize: 12.5,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: const [
-                  ('manga', 'Manga'),
-                  ('webtoon', 'Webtoon'),
-                  ('book', 'Libro / PDF'),
-                  ('novel', 'Novela Ligera'),
-                ].map((f) {
-                  return StitchFilterPill(
-                    label: f.$2,
-                    selected: _format == f.$1,
-                    onTap: () => setState(() => _format = f.$1),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _titleCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Título',
-                  hintText: 'Ej: Vagabond / El Principito',
-                ),
+                'Marcadores guardados',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
               ),
               const SizedBox(height: 10),
-              TextField(
-                controller: _authorCtrl,
-                decoration: const InputDecoration(labelText: 'Autor / Editorial'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _urlCtrl,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'Enlace gratuito (URL)',
-                  hintText: 'https://gutenberg.org/... o enlace de lectura',
-                  prefixIcon: Icon(Icons.link_rounded, size: 18),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextField(
-                      controller: _coverCtrl,
-                      keyboardType: TextInputType.url,
-                      decoration: const InputDecoration(
-                        labelText: 'URL Portada (Opcional)',
-                      ),
-                    ),
+              if (_work.bookmarks.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Text('Aún no guardaste marcadores en este documento.'),
+                )
+              else
+                for (final b in _work.bookmarks)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.bookmark_rounded),
+                    title: Text('Página ${b + 1}'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _setPage(b);
+                      if (_horizontalMode && _pageCtrl.hasClients) {
+                        _pageCtrl.jumpToPage(b);
+                      }
+                    },
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 1,
-                    child: TextField(
-                      controller: _chaptersCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Caps.'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _synopsisCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(labelText: 'Sinopsis corta'),
-              ),
-              const SizedBox(height: 18),
-              StitchGlowButton(
-                label: 'Guardar en mi Biblioteca Gratis',
-                icon: Icons.auto_stories_rounded,
-                onPressed: _save,
-              ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = StitchColors.accent(context);
+    final bg = switch (_readerTheme) {
+      1 => const Color(0xFFF6EFE2),
+      2 => Colors.white,
+      _ => const Color(0xFF0E0E10),
+    };
+    final fg =
+        _readerTheme == 0 ? const Color(0xFFE7E7EC) : const Color(0xFF1A1B1F);
+    final isBookmarked = _work.bookmarks.contains(_work.currentPage);
+
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(
+        backgroundColor: bg,
+        foregroundColor: fg,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _work.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
+            ),
+            Text(
+              'Página ${_work.currentPage + 1} de ${_work.pages.length}',
+              style: TextStyle(fontSize: 11, color: fg.withValues(alpha: 0.65)),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: _horizontalMode
+                ? 'Cambiar a lectura vertical (Webtoon)'
+                : 'Cambiar a lectura horizontal',
+            onPressed: () => setState(() => _horizontalMode = !_horizontalMode),
+            icon: Icon(
+              _horizontalMode
+                  ? Icons.view_day_outlined
+                  : Icons.view_carousel_outlined,
+              size: 20,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Guardar marcador',
+            onPressed: _toggleBookmark,
+            icon: Icon(
+              isBookmarked
+                  ? Icons.bookmark_rounded
+                  : Icons.bookmark_border_rounded,
+              color: isBookmarked ? accent : fg,
+              size: 21,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Ver marcadores',
+            onPressed: _openBookmarksSheet,
+            icon: const Icon(Icons.bookmarks_outlined, size: 20),
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: bg,
+            border: Border(
+              top: BorderSide(color: fg.withValues(alpha: 0.12)),
+            ),
+          ),
+          child: Row(
+            children: [
+              if (widget.hasPreviousChapter)
+                TextButton.icon(
+                  onPressed: () => Navigator.of(context).pop('prev'),
+                  icon: Icon(Icons.chevron_left_rounded, size: 18, color: fg),
+                  label: Text('Ant.', style: TextStyle(color: fg, fontSize: 12)),
+                ),
+              if (_work.format == 'text') ...[
+                IconButton(
+                  tooltip: 'Reducir letra',
+                  onPressed: () => setState(
+                    () => _fontSize = (_fontSize - 1.5).clamp(12, 26),
+                  ),
+                  icon: Icon(Icons.text_decrease_rounded, size: 19, color: fg),
+                ),
+                IconButton(
+                  tooltip: 'Aumentar letra',
+                  onPressed: () => setState(
+                    () => _fontSize = (_fontSize + 1.5).clamp(12, 26),
+                  ),
+                  icon: Icon(Icons.text_increase_rounded, size: 19, color: fg),
+                ),
+              ],
+              IconButton(
+                tooltip: 'Tema de lectura',
+                onPressed: () =>
+                    setState(() => _readerTheme = (_readerTheme + 1) % 3),
+                icon: Icon(Icons.contrast_rounded, size: 19, color: fg),
+              ),
+              const Spacer(),
+              Text(
+                _horizontalMode ? 'Horizontal' : 'Webtoon',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: fg.withValues(alpha: 0.72),
+                ),
+              ),
+              if (widget.hasNextChapter) ...[
+                const SizedBox(width: 6),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: () => Navigator.of(context).pop('next'),
+                  child: const Text('Siguiente cap.', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      body: _work.pages.isEmpty
+          ? Center(
+              child: Text('Sin contenido legible.', style: TextStyle(color: fg)),
+            )
+          : _horizontalMode
+              ? PageView.builder(
+                  controller: _pageCtrl,
+                  itemCount: _work.pages.length,
+                  onPageChanged: _setPage,
+                  itemBuilder: (_, i) => _buildPageContent(i, fg),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  itemCount: _work.pages.length,
+                  itemBuilder: (_, i) => GestureDetector(
+                    onTap: () => _setPage(i),
+                    child: _buildPageContent(i, fg, scrollable: false),
+                  ),
+                ),
+    );
+  }
+
+  Widget _buildPageContent(int index, Color fg, {bool scrollable = true}) {
+    final item = _work.pages[index];
+
+    if (_work.format == 'remote_comic') {
+      final pageWidget = _RemoteMangaPage(
+        url: item,
+        pageNumber: index + 1,
+        foreground: fg,
+        fitWidth: !scrollable,
+      );
+      return scrollable
+          ? InteractiveViewer(
+              minScale: 1.0,
+              maxScale: 3.5,
+              child: Center(child: pageWidget),
+            )
+          : pageWidget;
+    }
+
+    if (_work.format == 'comic') {
+      final img = Image.file(
+        File(item),
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => Center(
+          child: Text(
+            'No se pudo cargar la página ${index + 1}',
+            style: TextStyle(color: fg),
+          ),
+        ),
+      );
+      return scrollable
+          ? InteractiveViewer(child: Center(child: img))
+          : Padding(padding: const EdgeInsets.only(bottom: 8), child: img);
+    }
+
+    final textWidget = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+      child: SelectableText(
+        item,
+        style: TextStyle(
+          color: fg,
+          fontSize: _fontSize,
+          height: 1.65,
+        ),
+      ),
+    );
+    return scrollable ? SingleChildScrollView(child: textWidget) : textWidget;
+  }
+}
+
+/// Network manga page with individual loading progress and 1-tap retry on failure.
+class _RemoteMangaPage extends StatefulWidget {
+  const _RemoteMangaPage({
+    required this.url,
+    required this.pageNumber,
+    required this.foreground,
+    required this.fitWidth,
+  });
+
+  final String url;
+  final int pageNumber;
+  final Color foreground;
+  final bool fitWidth;
+
+  @override
+  State<_RemoteMangaPage> createState() => _RemoteMangaPageState();
+}
+
+class _RemoteMangaPageState extends State<_RemoteMangaPage> {
+  int _retryAttempt = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Image.network(
+      widget.url,
+      key: ValueKey('${widget.url}_$_retryAttempt'),
+      fit: widget.fitWidth ? BoxFit.fitWidth : BoxFit.contain,
+      width: widget.fitWidth ? double.infinity : null,
+      headers: MangaDexService.imageHeaders,
+      loadingBuilder: (context, child, loadingProgress) {
+        if (loadingProgress == null) return child;
+        final total = loadingProgress.expectedTotalBytes;
+        final progress = total != null && total > 0
+            ? loadingProgress.cumulativeBytesLoaded / total
+            : null;
+        return Container(
+          height: 360,
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(value: progress),
+              const SizedBox(height: 10),
+              Text(
+                'Cargando página ${widget.pageNumber}...',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: widget.foreground.withValues(alpha: 0.7),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+      errorBuilder: (context, error, stackTrace) {
+        return Container(
+          height: 260,
+          padding: const EdgeInsets.all(20),
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.broken_image_outlined,
+                size: 36,
+                color: widget.foreground.withValues(alpha: 0.6),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'No se pudo cargar la página ${widget.pageNumber}',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: widget.foreground.withValues(alpha: 0.75),
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () => setState(() => _retryAttempt++),
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: const Text('Reintentar'),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

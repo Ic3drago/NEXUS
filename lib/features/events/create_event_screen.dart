@@ -1,5 +1,9 @@
+import 'dart:typed_data';
+
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/services/supabase_service.dart';
 import '../../core/widgets/character_avatar.dart';
 import '../../core/widgets/osm_venue_map.dart';
 import '../../core/widgets/press_scale.dart';
@@ -68,6 +72,8 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
   bool _requireApproval = true;
   bool _isPaid = false;
   bool _saving = false;
+  Uint8List? _pickedCoverBytes;
+  String? _pickedCoverName;
 
   final List<String> _questions = [
     '¿Cuál es tu rol o comunidad principal?',
@@ -90,7 +96,32 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
     super.dispose();
   }
 
+  Future<void> _pickEventCover() async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1400,
+        imageQuality: 82,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _pickedCoverBytes = bytes;
+        _pickedCoverName = picked.name;
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo seleccionar la imagen: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _submit() async {
+    if (_saving) return;
     final title = _titleCtrl.text.trim();
     final venue = _venueCtrl.text.trim();
     if (title.length < 3) {
@@ -101,30 +132,68 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
     }
     setState(() => _saving = true);
     try {
-      await widget.appState.api.post(
-        '/api/v1/events',
-        body: {
-          'category': _category,
-          'region': _isVirtual ? 'global' : 'bolivia',
-          'city': _isVirtual ? 'Online' : _cityCtrl.text.trim(),
-          'country': _isVirtual ? 'Global' : _countryCtrl.text.trim(),
-          'title': title,
-          'subtitle': _descCtrl.text.trim().isNotEmpty
+      String coverUrl = _kCoverVibes[_vibeIdx].imageUrl;
+      if (_pickedCoverBytes != null && SupabaseService.instance.isReady) {
+        final uploaded = await SupabaseService.instance.uploadEventCover(
+          _pickedCoverBytes!,
+          _pickedCoverName ?? 'event_cover.jpg',
+        );
+        if (uploaded != null && uploaded.isNotEmpty) {
+          coverUrl = uploaded;
+        }
+      }
+
+      if (SupabaseService.instance.isReady &&
+          SupabaseService.instance.authUser != null) {
+        await SupabaseService.instance.createEvent(
+          category: _category,
+          region: _isVirtual ? 'global' : 'bolivia',
+          city: _isVirtual ? 'Online' : _cityCtrl.text.trim(),
+          country: _isVirtual ? 'Global' : _countryCtrl.text.trim(),
+          title: title,
+          subtitle: _descCtrl.text.trim().isNotEmpty
               ? _descCtrl.text.trim()
-              : 'Encuentro curado en Re:Amino',
-          'description': _descCtrl.text.trim(),
-          'venue': _isVirtual ? 'Sala Virtual Re:Amino' : venue,
-          'zone': _isVirtual
+              : 'Encuentro comunitario en NEXUS',
+          description: _descCtrl.text.trim(),
+          venue: _isVirtual ? 'Sala Virtual NEXUS' : venue,
+          zone: _isVirtual
               ? 'Streaming HD'
               : '${_cityCtrl.text.trim()}, ${_countryCtrl.text.trim()}',
-          'dateDay': _dayCtrl.text.trim(),
-          'dateMonth': _monthCtrl.text.trim().toUpperCase(),
-          'timeLabel': _timeCtrl.text.trim(),
-          'priceLabel': _isPaid ? _priceCtrl.text.trim() : 'Gratuito',
-          'coverImageUrl': _kCoverVibes[_vibeIdx].imageUrl,
-          if (_category == 'cine') 'showtimes': [_timeCtrl.text.trim(), '21:15'],
-        },
-      );
+          dateDay: _dayCtrl.text.trim(),
+          dateMonth: _monthCtrl.text.trim().toUpperCase(),
+          timeLabel: _timeCtrl.text.trim(),
+          priceLabel: _isPaid ? _priceCtrl.text.trim() : 'Gratuito',
+          coverImageUrl: coverUrl,
+          showtimes: _category == 'cine'
+              ? [_timeCtrl.text.trim(), '21:15']
+              : [_timeCtrl.text.trim()],
+        );
+      } else {
+        await widget.appState.api.post(
+          '/api/v1/events',
+          body: {
+            'category': _category,
+            'region': _isVirtual ? 'global' : 'bolivia',
+            'city': _isVirtual ? 'Online' : _cityCtrl.text.trim(),
+            'country': _isVirtual ? 'Global' : _countryCtrl.text.trim(),
+            'title': title,
+            'subtitle': _descCtrl.text.trim().isNotEmpty
+                ? _descCtrl.text.trim()
+                : 'Encuentro comunitario en NEXUS',
+            'description': _descCtrl.text.trim(),
+            'venue': _isVirtual ? 'Sala Virtual NEXUS' : venue,
+            'zone': _isVirtual
+                ? 'Streaming HD'
+                : '${_cityCtrl.text.trim()}, ${_countryCtrl.text.trim()}',
+            'dateDay': _dayCtrl.text.trim(),
+            'dateMonth': _monthCtrl.text.trim().toUpperCase(),
+            'timeLabel': _timeCtrl.text.trim(),
+            'priceLabel': _isPaid ? _priceCtrl.text.trim() : 'Gratuito',
+            'coverImageUrl': coverUrl,
+            if (_category == 'cine') 'showtimes': [_timeCtrl.text.trim(), '21:15'],
+          },
+        );
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Evento publicado en la agenda.')),
@@ -133,9 +202,12 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error al publicar: $e')),
+        );
       }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -176,8 +248,14 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           children: [
             StitchSparkMark(size: 24),
             SizedBox(width: 8),
-            Text('Crear Evento',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+            Flexible(
+              child: Text(
+                'Crear Evento',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              ),
+            ),
           ],
         ),
         actions: [
@@ -188,7 +266,7 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
               expand: false,
               height: 36,
               busy: _saving,
-              onPressed: _submit,
+              onPressed: _saving ? null : _submit,
             ),
           ),
         ],
@@ -224,23 +302,27 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
           // 1. Portada del Evento (Procedural Aurora + Cover Photo)
           Row(
             children: [
-              const Text(
-                'PORTADA DEL EVENTO',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.8,
-                  color: StitchColors.textMuted,
+              const Expanded(
+                child: Text(
+                  'PORTADA DEL EVENTO',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                    color: StitchColors.textMuted,
+                  ),
                 ),
               ),
-              const Spacer(),
               const Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(Icons.auto_awesome_rounded,
                       size: 13, color: StitchColors.amberLight),
                   SizedBox(width: 4),
                   Text(
-                    'Luma Studio',
+                    'Portada NEXUS',
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -268,14 +350,20 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
                       ),
                     ),
                   ),
-                  Opacity(
-                    opacity: 0.45,
-                    child: Image.network(
-                      vibe.imageUrl,
+                  if (_pickedCoverBytes != null)
+                    Image.memory(
+                      _pickedCoverBytes!,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    )
+                  else
+                    Opacity(
+                      opacity: 0.45,
+                      child: Image.network(
+                        vibe.imageUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
                     ),
-                  ),
                   Positioned(
                     left: 12,
                     top: 12,
@@ -315,28 +403,31 @@ class _CreateEventScreenState extends State<CreateEventScreen> {
                             ],
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.65),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: Colors.white24),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.add_photo_alternate_outlined,
-                                  size: 14, color: Colors.white),
-                              SizedBox(width: 5),
-                              Text(
-                                'Cambiar',
-                                style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600),
-                              ),
-                            ],
+                        PressScale(
+                          onTap: _pickEventCover,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.65),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.white24),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.add_photo_alternate_outlined,
+                                    size: 14, color: Colors.white),
+                                SizedBox(width: 5),
+                                Text(
+                                  'Cambiar',
+                                  style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],

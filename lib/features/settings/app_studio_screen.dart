@@ -14,7 +14,7 @@ class _PalettePreset {
 }
 
 const List<_PalettePreset> _kPalettes = [
-  _PalettePreset('Solar Luma', '#F97316', false),
+  _PalettePreset('Ámbar Nexus', '#F97316', false),
   _PalettePreset('Índigo', '#6366F1', false),
   _PalettePreset('Esmeralda', '#10B981', true),
   _PalettePreset('Sakura', '#EC4899', true),
@@ -143,15 +143,19 @@ class _AppStudioScreenState extends State<AppStudioScreen> {
                           size: 14, color: Colors.white),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      'Vista previa en vivo',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13.5,
-                        color: isDarkPreview ? Colors.white : const Color(0xFF111318),
+                    Expanded(
+                      child: Text(
+                        'Vista previa en vivo',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                          color: isDarkPreview ? Colors.white : const Color(0xFF111318),
+                        ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     StitchBadge(
                       label: _isPro ? 'PRO ACTIVO' : 'MODO PRUEBA',
                       color: _isPro ? StitchColors.emerald : StitchColors.gold,

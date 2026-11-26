@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/re_icons.dart';
 import '../../core/widgets/editorial_cover_image.dart';
@@ -55,6 +56,19 @@ class _CbbaHubScreenState extends State<CbbaHubScreen> {
     setState(() => _loading = true);
     try {
       final q = _searchCtrl.text.trim();
+      if (SupabaseService.instance.isReady) {
+        final cloudEvents = await SupabaseService.instance.fetchEvents(
+          category: _category,
+          region: _region,
+          query: q,
+        );
+        if (!mounted) return;
+        setState(() {
+          _events = cloudEvents;
+          _loading = false;
+        });
+        return;
+      }
       final res = await widget.appState.api.get(
         '/api/v1/events',
         query: {
@@ -71,9 +85,109 @@ class _CbbaHubScreenState extends State<CbbaHubScreen> {
         _loading = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (!mounted) return;
+      final q = _searchCtrl.text.trim().toLowerCase();
+      final fallback = _offlineFallbackEvents().where((e) {
+        if (_category != 'all' && e.category != _category) return false;
+        if (_region != 'all' && e.region != _region) return false;
+        if (q.isNotEmpty &&
+            !e.title.toLowerCase().contains(q) &&
+            !e.venue.toLowerCase().contains(q)) {
+          return false;
+        }
+        return true;
+      }).toList();
+      setState(() {
+        _events = fallback;
+        _loading = false;
+      });
     }
   }
+
+  List<LocalEvent> _offlineFallbackEvents() => [
+        LocalEvent(
+          id: 'offline_ev_1',
+          city: 'Cochabamba',
+          country: 'Bolivia',
+          region: 'bolivia',
+          category: 'evento',
+          title: 'Noche Indie & Vinilos — Sesión Comunitaria',
+          subtitle: 'Música en vivo, rooftop y playlists colaborativas de Spotify',
+          description:
+              'Encuentro presencial de la comunidad Nexus con DJs invitados, terraza abierta y check-in QR.',
+          venue: 'Centro Cultural Laredo',
+          zone: 'El Prado, Cochabamba',
+          address: 'Av. Ballivián, El Prado, Cochabamba',
+          hostName: 'Comunidad Cochabamba',
+          latitude: -17.3834,
+          longitude: -66.1568,
+          dateDay: '28',
+          dateMonth: 'NOV',
+          timeLabel: '19:30',
+          priceLabel: 'Gratuito',
+          coverImageUrl:
+              'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?auto=format&fit=crop&w=1100&q=80',
+          showtimes: const ['19:30', '21:00'],
+          goingCount: 148,
+          isGoing: true,
+          isFeatured: true,
+        ),
+        LocalEvent(
+          id: 'offline_ev_2',
+          city: 'Cochabamba',
+          country: 'Bolivia',
+          region: 'bolivia',
+          category: 'cine',
+          title: 'Maratón de Cine Animado & Watch Party',
+          subtitle: 'Proyección HD + debate con la tribu Anime & Manga ES',
+          description:
+              'Función especial con pantalla gigante, sorteos y sala de cine sincronizada en la app.',
+          venue: 'Cine Center Cochabamba',
+          zone: 'Av. Ramón Rivero',
+          address: 'Av. Ramón Rivero, Cochabamba',
+          hostName: 'Anime & Manga ES',
+          latitude: -17.3765,
+          longitude: -66.1489,
+          dateDay: '30',
+          dateMonth: 'NOV',
+          timeLabel: '20:00',
+          priceLabel: 'Bs. 35',
+          coverImageUrl:
+              'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1100&q=80',
+          cinemaFormat: 'IMAX · Subtitulada',
+          showtimes: const ['18:00', '20:00', '22:15'],
+          goingCount: 94,
+          isGoing: false,
+          isFeatured: true,
+        ),
+        LocalEvent(
+          id: 'offline_ev_3',
+          city: 'Cochabamba',
+          country: 'Bolivia',
+          region: 'bolivia',
+          category: 'tech',
+          title: 'Meetup Flutter & IA Creativa Latam',
+          subtitle: 'Demos en vivo, networking y café para builders',
+          description:
+              'Comparte tus apps, aprende buenas prácticas de diseño móvil y conecta con desarrolladores.',
+          venue: 'Hub Creativo Cala Cala',
+          zone: 'Cala Cala',
+          address: 'Av. América Oeste, Cochabamba',
+          hostName: 'Tech & Dev Latam',
+          latitude: -17.3698,
+          longitude: -66.1652,
+          dateDay: '05',
+          dateMonth: 'DIC',
+          timeLabel: '18:30',
+          priceLabel: 'Gratuito',
+          coverImageUrl:
+              'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=1100&q=80',
+          showtimes: const ['18:30'],
+          goingCount: 67,
+          isGoing: false,
+          isFeatured: false,
+        ),
+      ];
 
   Future<void> _openLocationPicker() async {
     const presets = [
@@ -88,8 +202,9 @@ class _CbbaHubScreenState extends State<CbbaHubScreen> {
     final currentCity = widget.appState.currentUser?.city ?? 'Cochabamba';
     final picked = await showModalBottomSheet<(String, String, String)>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -200,35 +315,41 @@ class _CbbaHubScreenState extends State<CbbaHubScreen> {
           // 1. Clean Top Bar: City Selector + Map + Search
           Row(
             children: [
-              PressScale(
-                onTap: _openLocationPicker,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-                  decoration: BoxDecoration(
-                    color: StitchColors.cardBg(context),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: StitchColors.border(context)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.location_on_outlined, size: 15, color: accent),
-                      const SizedBox(width: 6),
-                      Text(
-                        city,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13.5,
+              Flexible(
+                child: PressScale(
+                  onTap: _openLocationPicker,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: StitchColors.cardBg(context),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: StitchColors.border(context)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.location_on_outlined, size: 15, color: accent),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            city,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 3),
-                      Icon(Icons.keyboard_arrow_down_rounded,
-                          size: 17, color: cs.onSurfaceVariant),
-                    ],
+                        const SizedBox(width: 3),
+                        Icon(Icons.keyboard_arrow_down_rounded,
+                            size: 17, color: cs.onSurfaceVariant),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               IconButton(
                 tooltip: 'Ver mapa',
                 onPressed: () => Navigator.of(context).push(

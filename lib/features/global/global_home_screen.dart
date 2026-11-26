@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/re_icons.dart';
 import '../../core/widgets/character_avatar.dart';
@@ -71,6 +72,16 @@ class _GlobalHomeScreenState extends State<GlobalHomeScreen> {
 
   Future<void> _loadEvents() async {
     try {
+      if (SupabaseService.instance.isReady) {
+        final cloud = await SupabaseService.instance.fetchEvents();
+        if (mounted) {
+          setState(() {
+            _events = cloud;
+            _loadingEvents = false;
+          });
+        }
+        return;
+      }
       final res = await widget.appState.api.get('/api/v1/events');
       final all = ((res['events'] as List?) ?? const [])
           .map((e) => LocalEvent.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -88,6 +99,18 @@ class _GlobalHomeScreenState extends State<GlobalHomeScreen> {
 
   Future<LocalEvent?> _toggleRsvp(LocalEvent ev, {String? showtime}) async {
     try {
+      if (SupabaseService.instance.isReady) {
+        final updated = await SupabaseService.instance.toggleEventRsvp(
+          ev,
+          showtime: showtime,
+        );
+        if (!mounted) return updated;
+        setState(() {
+          _events =
+              _events.map((e) => e.id == updated.id ? updated : e).toList();
+        });
+        return updated;
+      }
       final res = await widget.appState.api.post(
         '/api/v1/events/${ev.id}/rsvp',
         body: {'showtime': ?showtime},
@@ -191,7 +214,7 @@ class _GlobalHomeScreenState extends State<GlobalHomeScreen> {
                 icon: Icons.chat_rounded,
                 accent: StitchColors.emerald,
                 title: 'Chats de Comunidades',
-                subtitle: 'Todos tus grupos, avisos y chats estilo WhatsApp',
+                subtitle: 'Tus grupos, avisos y mensajería en tiempo real',
                 onTap: () {
                   Navigator.pop(ctx);
                   Navigator.of(context).push(
@@ -237,8 +260,8 @@ class _GlobalHomeScreenState extends State<GlobalHomeScreen> {
               _LaunchTile(
                 icon: Icons.auto_stories_rounded,
                 accent: StitchColors.amber,
-                title: 'Biblioteca Gratis (Manga y Libros)',
-                subtitle: 'Lee y enlaza libros, mangas o PDFs gratis',
+                title: 'Biblioteca y Lector',
+                subtitle: 'Importa archivos locales, cómics y enlaces',
                 onTap: () {
                   Navigator.pop(ctx);
                   Navigator.of(context).push(
@@ -252,8 +275,8 @@ class _GlobalHomeScreenState extends State<GlobalHomeScreen> {
               _LaunchTile(
                 icon: Icons.music_note_rounded,
                 accent: const Color(0xFF1DB954),
-                title: 'Sala de Música & Spotify',
-                subtitle: 'Escucha en vivo y agrega playlists de Spotify',
+                title: 'Música NEXUS',
+                subtitle: 'Reproductor local, streaming, cola y letras',
                 onTap: () {
                   Navigator.pop(ctx);
                   Navigator.of(context).push(
@@ -314,12 +337,16 @@ class _GlobalHomeScreenState extends State<GlobalHomeScreen> {
               children: [
                 const StitchSparkMark(size: 25),
                 const SizedBox(width: 9),
-                Text(
-                  _appBarTitle,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 18,
-                    letterSpacing: -0.3,
+                Flexible(
+                  child: Text(
+                    _appBarTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                      letterSpacing: -0.3,
+                    ),
                   ),
                 ),
               ],
@@ -816,9 +843,13 @@ class _GlobalHomeScreenState extends State<GlobalHomeScreen> {
                     children: [
                       Row(
                         children: [
-                          const Text(
-                            'Moldea tu App',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                          const Flexible(
+                            child: Text(
+                              'Moldea tu App',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                            ),
                           ),
                           const SizedBox(width: 8),
                           StitchBadge(
@@ -849,9 +880,9 @@ class _GlobalHomeScreenState extends State<GlobalHomeScreen> {
               ListTile(
                 leading: const Icon(Icons.auto_stories_outlined,
                     color: StitchColors.emerald),
-                title: const Text('Biblioteca Gratis (Manga y Libros)',
+                title: const Text('Biblioteca y Lector',
                     style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text('Lector estilo YupManga y enlaces gratuitos'),
+                subtitle: const Text('Archivos locales, modo vertical/horizontal y marcadores'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const YupLibraryScreen()),

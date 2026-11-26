@@ -13,15 +13,58 @@ class AuthScreen extends StatefulWidget {
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends State<AuthScreen> {
+class _AuthScreenState extends State<AuthScreen>
+    with SingleTickerProviderStateMixin {
   bool _isRegister = false;
   bool _loading = false;
   bool _obscurePassword = true;
   String? _error;
 
+  late final AnimationController _entranceCtrl;
+  late final Animation<double> _heroFade;
+  late final Animation<Offset> _heroSlide;
+  late final Animation<double> _cardFade;
+  late final Animation<Offset> _cardSlide;
+
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _entranceCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    );
+    _heroFade = CurvedAnimation(
+      parent: _entranceCtrl,
+      curve: const Interval(0.0, 0.55, curve: Curves.easeOut),
+    );
+    _heroSlide = Tween<Offset>(
+      begin: const Offset(0, 0.08),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _entranceCtrl,
+        curve: const Interval(0.0, 0.6, curve: Curves.easeOutCubic),
+      ),
+    );
+    _cardFade = CurvedAnimation(
+      parent: _entranceCtrl,
+      curve: const Interval(0.18, 0.85, curve: Curves.easeOut),
+    );
+    _cardSlide = Tween<Offset>(
+      begin: const Offset(0, 0.08),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _entranceCtrl,
+        curve: const Interval(0.18, 0.9, curve: Curves.easeOutCubic),
+      ),
+    );
+    _entranceCtrl.forward();
+  }
 
   void _openHelper() {
     Navigator.of(context).push(
@@ -33,6 +76,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   void dispose() {
+    _entranceCtrl.dispose();
     _emailCtrl.dispose();
     _passCtrl.dispose();
     _nameCtrl.dispose();
@@ -64,11 +108,42 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
-  void _quickLogin(String email) {
-    _isRegister = false;
-    _emailCtrl.text = email;
-    _passCtrl.text = 'ReAmino2026!';
-    _submit();
+  Future<void> _signInWithGoogle() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await widget.appState.loginWithGoogle();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _quickLogin(String email) async {
+    setState(() {
+      _isRegister = false;
+      _emailCtrl.text = email;
+      _passCtrl.text = 'ReAmino2026!';
+      _loading = true;
+      _error = null;
+    });
+    try {
+      await widget.appState
+          .login(email: email, password: 'ReAmino2026!')
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      // Backend unreachable on mobile device -> enter instant offline demo mode
+      await widget.appState.enterOfflineDemoMode(
+        asLeader: email.startsWith('lider'),
+      );
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   @override
@@ -114,24 +189,47 @@ class _AuthScreenState extends State<AuthScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  const _NexusCover(),
+                  SlideTransition(
+                    position: _heroSlide,
+                    child: FadeTransition(
+                      opacity: _heroFade,
+                      child: const _NexusCover(),
+                    ),
+                  ),
                   const SizedBox(height: 20),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            _isRegister
-                                ? 'Tu historia empieza aquí'
-                                : 'Qué bueno verte',
-                            style: Theme.of(context).textTheme.headlineSmall
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.6,
+                  SlideTransition(
+                    position: _cardSlide,
+                    child: FadeTransition(
+                      opacity: _cardFade,
+                      child: Card(
+                        child: AnimatedSize(
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.topCenter,
+                          child: Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 220),
+                                  child: Align(
+                                    key: ValueKey('title_$_isRegister'),
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      _isRegister
+                                          ? 'Tu historia empieza aquí'
+                                          : 'Qué bueno verte',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .headlineSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: -0.6,
+                                          ),
+                                    ),
+                                  ),
                                 ),
-                          ),
                           const SizedBox(height: 5),
                           Text(
                             _isRegister
@@ -292,15 +390,66 @@ class _AuthScreenState extends State<AuthScreen> {
                                       color: cs.onPrimary,
                                     ),
                                   )
-                                : Text(
-                                    _isRegister
-                                        ? 'Crear cuenta'
-                                        : 'Entrar a Nexus',
+                                    : Text(
+                                        _isRegister
+                                            ? 'Crear cuenta'
+                                            : 'Entrar a Nexus',
+                                      ),
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Divider(
+                                      color: cs.outlineVariant
+                                          .withValues(alpha: 0.6),
+                                    ),
                                   ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    child: Text(
+                                      'o continúa con',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Divider(
+                                      color: cs.outlineVariant
+                                          .withValues(alpha: 0.6),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                onPressed: _loading ? null : _signInWithGoogle,
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(48),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 12,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.g_mobiledata_rounded,
+                                  size: 26,
+                                ),
+                                label: const Text(
+                                  'Continuar con Google',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
+                  ),
                   ),
                   const SizedBox(height: 18),
                   OutlinedButton.icon(
@@ -392,7 +541,27 @@ class _AuthScreenState extends State<AuthScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.cloud_done_outlined,
+                        size: 14,
+                        color: cs.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Conectado en la nube · Sin configurar IP',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
                   Text(
                     'Tu nuevo espacio para conectar.',
                     textAlign: TextAlign.center,

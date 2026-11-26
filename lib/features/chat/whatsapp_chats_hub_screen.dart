@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/re_icons.dart';
 import '../../core/widgets/press_scale.dart';
@@ -104,6 +106,7 @@ class _WhatsAppChatsHubScreenState extends State<WhatsAppChatsHubScreen> {
   final Set<String> _mutedIds = {};
   final Set<String> _readIds = {};
   StreamSubscription<Map<String, dynamic>>? _wsSub;
+  RealtimeChannel? _sbThreadsChannel;
 
   @override
   void initState() {
@@ -114,11 +117,19 @@ class _WhatsAppChatsHubScreenState extends State<WhatsAppChatsHubScreen> {
         _loadAll(silent: true);
       }
     });
+    if (SupabaseService.instance.isReady) {
+      _sbThreadsChannel = SupabaseService.instance.subscribeToThreads(() {
+        if (mounted) _loadAll(silent: true);
+      });
+    }
   }
 
   @override
   void dispose() {
     _wsSub?.cancel();
+    if (_sbThreadsChannel != null && SupabaseService.instance.isReady) {
+      SupabaseService.instance.client.removeChannel(_sbThreadsChannel!);
+    }
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -185,7 +196,60 @@ class _WhatsAppChatsHubScreenState extends State<WhatsAppChatsHubScreen> {
     final built = <_HubChatEntry>[];
     final seenIds = <String>{};
 
-    // 1. Fetch real threads for all joined communities
+    // 0. Primary source: Supabase Cloud Community Chats (works on any phone 4G/5G/Wi-Fi!)
+    if (SupabaseService.instance.isReady) {
+      try {
+        final sbRows = await SupabaseService.instance.fetchChatThreads();
+        for (final r in sbRows) {
+          final id = (r['id'] as String?) ?? '';
+          if (id.isEmpty || !seenIds.add(id)) continue;
+          final title = (r['title'] as String?) ?? 'Grupo';
+          final desc = (r['description'] as String?) ?? '';
+          final preview = (r['last_message_preview'] as String?) ?? '';
+          final lastSender = (r['last_sender_name'] as String?) ?? '';
+          final commName = (r['community_name'] as String?) ?? 'Comunidad Nexus';
+          final accentHex = (r['accent_color'] as String?) ?? '#5B5BD6';
+          final lastAt =
+              DateTime.tryParse((r['last_message_at'] as String?) ?? '') ??
+                  DateTime.now();
+          final thread = ChatThread(
+            id: id,
+            communityId: r['community_id'] as String?,
+            title: title,
+            description: desc,
+            threadType: (r['thread_type'] as String?) ?? 'public',
+            roomMode: (r['room_mode'] as String?) ?? 'chat',
+            screening: const ScreeningState(
+              active: false,
+              isPlaying: false,
+              positionSec: 0,
+            ),
+            voiceRoster: const [],
+            messageCount: 1,
+          );
+          built.add(
+            _HubChatEntry(
+              thread: thread,
+              communityName: commName,
+              communityIconKey: 'forum',
+              communityCategory: 'Comunidad',
+              accentColor: parseHexColor(accentHex),
+              isAnnouncement: r['is_announcement'] == true,
+              lastActivity: lastAt,
+              previewText: preview.isNotEmpty
+                  ? (lastSender.isNotEmpty ? '$lastSender: $preview' : preview)
+                  : (desc.isNotEmpty ? desc : 'Toca para chatear en vivo'),
+              previewIsMine: lastSender == widget.appState.currentUser?.globalName,
+              unreadCount: _readIds.contains(id) ? 0 : 1,
+              isPinned: _pinnedIds.contains(id) || r['is_announcement'] == true,
+              isMuted: _mutedIds.contains(id),
+            ),
+          );
+        }
+      } catch (_) {}
+    }
+
+    // 1. Fetch real threads for all joined communities (if Dart backend is also active)
     final targetCommunities = widget.appState.myCommunities.isNotEmpty
         ? widget.appState.myCommunities
         : communities.values.take(4).toList();
@@ -251,7 +315,7 @@ class _WhatsAppChatsHubScreenState extends State<WhatsAppChatsHubScreen> {
         built.add(
           _HubChatEntry(
             thread: t,
-            communityName: 'Re:Amino Global',
+            communityName: 'NEXUS Global',
             communityIconKey: 'sparkles',
             communityCategory: 'Global',
             accentColor: StitchColors.indigo,
@@ -324,7 +388,7 @@ class _WhatsAppChatsHubScreenState extends State<WhatsAppChatsHubScreen> {
           accentColor: StitchColors.indigo,
           isAnnouncement: true,
           lastActivity: now.subtract(const Duration(minutes: 6)),
-          previewText: 'Staff Re:Amino: Este sábado abrimos check-in QR a las 18:30',
+          previewText: 'Staff NEXUS: Este sábado abrimos check-in QR a las 18:30',
           previewIsMine: false,
           unreadCount: _readIds.contains('local_cbba_avisos') ? 0 : 2,
           isPinned: true,
@@ -450,8 +514,9 @@ class _WhatsAppChatsHubScreenState extends State<WhatsAppChatsHubScreen> {
     final muted = _mutedIds.contains(entry.thread.id);
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -593,7 +658,20 @@ class _WhatsAppChatsHubScreenState extends State<WhatsAppChatsHubScreen> {
         communities.where((c) => c.id == selectedCommunityId).firstOrNull;
 
     var createdRemotely = false;
-    if (selectedComm != null && threadType == 'public') {
+    if (SupabaseService.instance.isReady &&
+        SupabaseService.instance.authUser != null) {
+      try {
+        await SupabaseService.instance.createChatThread(
+          communityId: selectedComm?.id,
+          communityName: selectedComm?.name ?? 'Mis Grupos',
+          accentColor: selectedComm?.primaryColor ?? '#5B5BD6',
+          title: title,
+          description: desc,
+          threadType: threadType,
+        );
+        createdRemotely = true;
+      } catch (_) {}
+    } else if (selectedComm != null && threadType == 'public') {
       try {
         await widget.appState.api.post(
           '/api/v1/communities/${selectedComm.id}/chats',

@@ -5,6 +5,7 @@ import '../../core/widgets/stitch_ui.dart';
 import '../../state/app_state.dart';
 import '../onboarding/onboarding_screen.dart';
 import 'app_studio_screen.dart';
+import 'integrations_keys_screen.dart';
 
 /// Stitch Screen #10: Ajustes y Notificaciones
 class SettingsNotificationsScreen extends StatefulWidget {
@@ -46,8 +47,14 @@ class _SettingsNotificationsScreenState
           children: [
             StitchSparkMark(size: 24),
             SizedBox(width: 8),
-            Text('Ajustes y Notificaciones',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+            Flexible(
+              child: Text(
+                'Ajustes y Notificaciones',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              ),
+            ),
           ],
         ),
       ),
@@ -88,7 +95,7 @@ class _SettingsNotificationsScreenState
                               ),
                               const SizedBox(width: 6),
                               StitchBadge(
-                                label: user.isPremium ? 'LUMINARY' : 'EXPLORADOR',
+                                label: user.isPremium ? 'NEXUS PRO' : 'EXPLORADOR',
                                 color: StitchColors.gold,
                               ),
                             ],
@@ -138,6 +145,56 @@ class _SettingsNotificationsScreenState
                       ),
                     ],
                   ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Integraciones y API Keys (Configuración / Desarrollador)
+          StitchCard(
+            radius: 20,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(
+                    Icons.vpn_key_outlined,
+                    color: StitchColors.accent(context),
+                  ),
+                  title: const Text(
+                    'Integraciones y API Keys',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
+                  subtitle: const Text(
+                    'Credenciales de conexión y llaves de desarrollador',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const IntegrationsKeysScreen(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: const Icon(
+                    Icons.workspace_premium_rounded,
+                    color: StitchColors.gold,
+                  ),
+                  title: const Text(
+                    'Simular cuenta Premium (Pruebas)',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  subtitle: const Text(
+                    'Activa descargas offline de música y funciones Pro para probar',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  value: widget.appState.isPremiumActive,
+                  onChanged: (v) async {
+                    await widget.appState.toggleDemoPremium(v);
+                    if (mounted) setState(() {});
+                  },
                 ),
               ],
             ),

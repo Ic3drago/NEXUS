@@ -3,10 +3,12 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/config/app_config.dart';
 import '../core/network/api_client.dart';
 import '../core/network/ws_client.dart';
+import '../core/services/supabase_service.dart';
 import '../core/theme/app_theme.dart';
 import '../models/models.dart';
 
@@ -101,6 +103,8 @@ class AppState extends ChangeNotifier {
   final WsClient ws;
 
   bool initialized = false;
+  bool isOfflineDemo = false;
+  bool demoPremiumEnabled = false;
   bool showWelcomeEntrance = false;
   bool coachMarksSeen = false;
   ThemeMode themeMode = ThemeMode.dark;
@@ -112,57 +116,198 @@ class AppState extends ChangeNotifier {
   BroadcastItem? latestLiveBroadcast;
 
   StreamSubscription<Map<String, dynamic>>? _wsSub;
+  StreamSubscription<AuthState>? _sbAuthSub;
 
   bool get isAuthenticated => currentUser != null && api.accessToken != null;
+  bool get isPremiumActive =>
+      (currentUser?.isPremium ?? false) || demoPremiumEnabled;
 
-  Future<void> init() async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedUrl = prefs.getString('reamino_base_url');
-    if (savedUrl != null && savedUrl.trim().isNotEmpty) {
-      api.baseUrl = savedUrl.trim();
-    }
-    final savedTheme = prefs.getString('reamino_theme_mode');
-    if (savedTheme == 'light') themeMode = ThemeMode.light;
-    if (savedTheme == 'dark') themeMode = ThemeMode.dark;
-    coachMarksSeen = prefs.getBool('reamino_coach_marks_seen') ?? false;
-    final rawCustom = prefs.getString('reamino_app_customization_v1');
-    if (rawCustom != null && rawCustom.isNotEmpty) {
+  Future<void> setBaseUrl(String url) async {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return;
+    api.baseUrl = trimmed;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('reamino_base_url', trimmed);
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  /// Instant offline demo entry so anyone installing the APK can explore
+  /// communities, WhatsApp chats, Cinema HD, Spotify Music & Free Library
+  /// without needing a PC backend IP.
+  Future<void> enterOfflineDemoMode({bool asLeader = false}) async {
+    isOfflineDemo = true;
+    api.accessToken = 'offline_demo_token';
+    api.refreshToken = null;
+    currentUser = GlobalUser(
+      id: asLeader ? 'demo_leader_1' : 'demo_user_1',
+      email: asLeader ? 'lider@reamino.app' : 'usuario@reamino.app',
+      globalName: asLeader ? 'Alex Líder' : 'Explorador Nexus',
+      avatarColor: '#F97316',
+      avatarCharacter: asLeader ? 'kitsune' : 'samurai',
+      interests: const ['Anime & Manga', 'Música', 'Eventos'],
+      city: 'Cochabamba',
+      country: 'Bolivia',
+      region: 'bolivia',
+      onboardingCompleted: true,
+      isPremium: asLeader,
+      coinBalance: asLeader ? 1250 : 320,
+      ownedItemIds: const ['stickers_anime_pro'],
+      blockedUserIds: const [],
+      createdAt: DateTime.now(),
+    );
+    final demoComms = [
+      Community(
+        id: 'comm_anime',
+        slug: 'anime-manga-es',
+        name: 'Anime & Manga ES',
+        tagline: 'Estrenos, manga semanal, watch parties y debates',
+        description: 'Comunidad principal de anime, manga y cine nocturno.',
+        category: 'Anime y Manga',
+        primaryColor: '#F97316',
+        accentColor: '#7C83FF',
+        iconEmoji: 'sparkles',
+        bannerUrl:
+            'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=1100&q=80',
+        memberCount: 1240,
+        postsCount: 86,
+        isJoined: true,
+      ),
+      Community(
+        id: 'comm_cbba',
+        slug: 'comunidad-cochabamba',
+        name: 'Comunidad Cochabamba',
+        tagline: 'Meetups presenciales, recitales y salidas grupales',
+        description: 'Encuentros locales y eventos con mapa y check-in QR.',
+        category: 'Eventos',
+        primaryColor: '#5B5BD6',
+        accentColor: '#D9A441',
+        iconEmoji: 'city',
+        bannerUrl:
+            'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?auto=format&fit=crop&w=1100&q=80',
+        memberCount: 890,
+        postsCount: 54,
+        isJoined: true,
+      ),
+      Community(
+        id: 'comm_music',
+        slug: 'musica-spotify-live',
+        name: 'Música & DJs Live',
+        tagline: 'Comparte playlists de Spotify y sesiones en vivo',
+        description: 'Salas de música, soundboard y recomendaciones.',
+        category: 'Música',
+        primaryColor: '#1DB954',
+        accentColor: '#34D399',
+        iconEmoji: 'music',
+        bannerUrl:
+            'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=1100&q=80',
+        memberCount: 640,
+        postsCount: 42,
+        isJoined: true,
+      ),
+    ];
+    if (SupabaseService.instance.isReady) {
       try {
-        customization = AppCustomization.fromJson(
-          Map<String, dynamic>.from(jsonDecode(rawCustom) as Map),
-        );
+        final cloudComms = await SupabaseService.instance.fetchCommunities();
+        if (cloudComms.isNotEmpty) {
+          myCommunities = cloudComms;
+          exploreCommunities = cloudComms;
+          showWelcomeEntrance = true;
+          notifyListeners();
+          return;
+        }
       } catch (_) {}
     }
-
-    api.onTokensRefreshed = (access, refresh) async {
-      final p = await SharedPreferences.getInstance();
-      await p.setString('reamino_access', access);
-      await p.setString('reamino_refresh', refresh);
-    };
-
-    final access = prefs.getString('reamino_access');
-    final refresh = prefs.getString('reamino_refresh');
-    if (access != null && access.isNotEmpty) {
-      api.accessToken = access;
-      api.refreshToken = refresh;
-      try {
-        await refreshSession();
-      } catch (_) {
-        await logout(silent: true);
-      }
-    }
-
-    _wsSub = ws.events.listen((event) {
-      if (event['type'] == 'community.broadcast' && event['broadcast'] is Map) {
-        latestLiveBroadcast = BroadcastItem.fromJson(
-          Map<String, dynamic>.from(event['broadcast'] as Map),
-        );
-        notifyListeners();
-      }
-    });
-
-    initialized = true;
+    myCommunities = demoComms;
+    exploreCommunities = demoComms;
+    showWelcomeEntrance = true;
     notifyListeners();
+  }
+
+  Future<void> init() async {
+    try {
+      await SupabaseService.instance.init();
+      final prefs = await SharedPreferences.getInstance();
+      final savedUrl = prefs.getString('reamino_base_url');
+      if (savedUrl != null && savedUrl.trim().isNotEmpty) {
+        api.baseUrl = savedUrl.trim();
+      }
+      final savedTheme = prefs.getString('reamino_theme_mode');
+      if (savedTheme == 'light') themeMode = ThemeMode.light;
+      if (savedTheme == 'dark') themeMode = ThemeMode.dark;
+      coachMarksSeen = prefs.getBool('reamino_coach_marks_seen') ?? false;
+      demoPremiumEnabled = prefs.getBool('nexus_demo_premium') ?? false;
+      final rawCustom = prefs.getString('reamino_app_customization_v1');
+      if (rawCustom != null && rawCustom.isNotEmpty) {
+        try {
+          customization = AppCustomization.fromJson(
+            Map<String, dynamic>.from(jsonDecode(rawCustom) as Map),
+          );
+        } catch (_) {}
+      }
+
+      // Restore Supabase Auth session directly over HTTPS (no PC IP needed)
+      if (SupabaseService.instance.isReady) {
+        _sbAuthSub?.cancel();
+        _sbAuthSub = SupabaseService.instance.client.auth.onAuthStateChange
+            .listen((authState) async {
+          if (authState.event == AuthChangeEvent.signedIn &&
+              authState.session != null &&
+              currentUser == null) {
+            try {
+              final profile =
+                  await SupabaseService.instance.fetchCurrentProfile();
+              if (profile != null) {
+                currentUser = profile;
+                api.accessToken = authState.session!.accessToken;
+                isOfflineDemo = false;
+                showWelcomeEntrance = true;
+                await loadCommunities();
+                notifyListeners();
+              }
+            } catch (_) {}
+          } else if (authState.event == AuthChangeEvent.signedOut &&
+              !isOfflineDemo &&
+              currentUser != null) {
+            currentUser = null;
+            api.accessToken = null;
+            notifyListeners();
+          }
+        });
+      }
+      if (SupabaseService.instance.isReady &&
+          SupabaseService.instance.authUser != null) {
+        try {
+          final profile = await SupabaseService.instance
+              .fetchCurrentProfile()
+              .timeout(const Duration(seconds: 4));
+          if (profile != null) {
+            currentUser = profile;
+            api.accessToken =
+                SupabaseService.instance.client.auth.currentSession?.accessToken ??
+                'supabase_session';
+            isOfflineDemo = false;
+            await loadCommunities();
+          }
+        } catch (_) {}
+      }
+
+      _wsSub = ws.events.listen((event) {
+        if (event['type'] == 'community.broadcast' &&
+            event['broadcast'] is Map) {
+          latestLiveBroadcast = BroadcastItem.fromJson(
+            Map<String, dynamic>.from(event['broadcast'] as Map),
+          );
+          notifyListeners();
+        }
+      });
+    } catch (_) {
+      // Never leave the app stuck on the splash/white screen
+    } finally {
+      initialized = true;
+      notifyListeners();
+    }
   }
 
   Future<void> toggleThemeMode() async {
@@ -226,7 +371,36 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> loginWithGoogle() async {
+    final profile = await SupabaseService.instance.signInWithGoogle();
+    if (profile != null) {
+      currentUser = profile;
+      api.accessToken =
+          SupabaseService.instance.client.auth.currentSession?.accessToken ??
+          'supabase_session';
+      isOfflineDemo = false;
+      showWelcomeEntrance = true;
+      await loadCommunities();
+      notifyListeners();
+    }
+  }
+
   Future<void> login({required String email, required String password}) async {
+    if (SupabaseService.instance.isReady) {
+      final profile = await SupabaseService.instance.signIn(
+        email: email,
+        password: password,
+      );
+      currentUser = profile;
+      api.accessToken =
+          SupabaseService.instance.client.auth.currentSession?.accessToken ??
+          'supabase_session';
+      isOfflineDemo = false;
+      showWelcomeEntrance = true;
+      await loadCommunities();
+      notifyListeners();
+      return;
+    }
     final data = await api.post(
       '/api/v1/auth/login',
       body: {'email': email, 'password': password},
@@ -241,6 +415,27 @@ class AppState extends ChangeNotifier {
     required String password,
     required String globalName,
   }) async {
+    if (SupabaseService.instance.isReady) {
+      final profile = await SupabaseService.instance.signUp(
+        email: email,
+        password: password,
+        globalName: globalName,
+      );
+      if (profile == null) {
+        throw Exception(
+          'Cuenta creada. Revisa tu correo para confirmarla y luego inicia sesión.',
+        );
+      }
+      currentUser = profile;
+      api.accessToken =
+          SupabaseService.instance.client.auth.currentSession?.accessToken ??
+          'supabase_session';
+      isOfflineDemo = false;
+      showWelcomeEntrance = true;
+      await loadCommunities();
+      notifyListeners();
+      return;
+    }
     final data = await api.post(
       '/api/v1/auth/register',
       body: {'email': email, 'password': password, 'globalName': globalName},
@@ -320,6 +515,19 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> loadCommunities({String query = ''}) async {
+    if (SupabaseService.instance.isReady) {
+      try {
+        final cloud = await SupabaseService.instance.fetchCommunities(
+          query: query,
+        );
+        if (cloud.isNotEmpty) {
+          myCommunities = cloud;
+          exploreCommunities = cloud;
+          notifyListeners();
+          return;
+        }
+      } catch (_) {}
+    }
     final results = await Future.wait([
       api.get('/api/v1/communities/mine'),
       api.get(
@@ -362,6 +570,20 @@ class AppState extends ChangeNotifier {
     required String accentColor,
     required String iconEmoji,
   }) async {
+    if (SupabaseService.instance.isReady &&
+        SupabaseService.instance.authUser != null) {
+      final created = await SupabaseService.instance.createCommunity(
+        name: name,
+        tagline: tagline,
+        description: description,
+        category: category,
+        primaryColor: primaryColor,
+        accentColor: accentColor,
+        iconEmoji: iconEmoji,
+      );
+      await loadCommunities();
+      return created;
+    }
     final res = await api.post(
       '/api/v1/communities',
       body: {
@@ -383,6 +605,19 @@ class AppState extends ChangeNotifier {
   void updateCoinBalance(int newBalance) {
     if (currentUser == null) return;
     currentUser = currentUser!.copyWith(coinBalance: newBalance);
+    notifyListeners();
+  }
+
+  /// Temporary QA/testing toggle to simulate Premium status locally.
+  Future<void> toggleDemoPremium(bool enabled) async {
+    demoPremiumEnabled = enabled;
+    if (currentUser != null) {
+      currentUser = currentUser!.copyWith(isPremium: enabled);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('nexus_demo_premium', enabled);
+    } catch (_) {}
     notifyListeners();
   }
 
@@ -417,7 +652,12 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> logout({bool silent = false, bool allDevices = false}) async {
-    if (!silent && api.accessToken != null) {
+    await SupabaseService.instance.signOut();
+    isOfflineDemo = false;
+    if (!silent &&
+        api.accessToken != null &&
+        api.accessToken != 'offline_demo_token' &&
+        api.accessToken != 'supabase_session') {
       try {
         await api.post(
           allDevices ? '/api/v1/auth/logout-all' : '/api/v1/auth/logout',
@@ -444,6 +684,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _wsSub?.cancel();
+    _sbAuthSub?.cancel();
     ws.dispose();
     super.dispose();
   }

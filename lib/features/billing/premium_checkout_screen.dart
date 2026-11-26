@@ -176,20 +176,22 @@ class _PremiumCheckoutScreenState extends State<PremiumCheckoutScreen> {
       builder: (ctx) => AlertDialog(
         icon: const Icon(Icons.verified_rounded, color: StitchColors.emerald, size: 42),
         title: const Text('Suscripción Pro Activada'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Ya tienes acceso completo a ${sub['planName']}.',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 12),
-            _ReceiptRow('Referencia', '${sub['paymentRef']}'),
-            _ReceiptRow('Total', 'Bs ${sub['amountBob']} / \$${sub['amountUsd']} USD'),
-            _ReceiptRow('Puntos bonus', '+$bonusCoins pts'),
-            const _ReceiptRow('Estudio Pro', 'Moldea tu App desbloqueado'),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Ya tienes acceso completo a ${sub['planName']}.',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              _ReceiptRow('Referencia', '${sub['paymentRef']}'),
+              _ReceiptRow('Total', 'Bs ${sub['amountBob']} / \$${sub['amountUsd']} USD'),
+              _ReceiptRow('Puntos bonus', '+$bonusCoins pts'),
+              const _ReceiptRow('Estudio Pro', 'Moldea tu App desbloqueado'),
+            ],
+          ),
         ),
         actions: [
           FilledButton(
@@ -260,8 +262,14 @@ class _PremiumCheckoutScreenState extends State<PremiumCheckoutScreen> {
           children: [
             StitchSparkMark(size: 24),
             SizedBox(width: 8),
-            Text('Pasarela de Pago Pro',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5)),
+            Flexible(
+              child: Text(
+                'Pasarela de Pago Pro',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5),
+              ),
+            ),
           ],
         ),
       ),
@@ -321,12 +329,14 @@ class _PremiumCheckoutScreenState extends State<PremiumCheckoutScreen> {
                     children: [
                       Row(
                         children: [
-                          StitchBadge(
-                            label: user.isPremium ? 'PLAN ACTIVO' : 'SPARK PASS PRO',
-                            color: user.isPremium ? StitchColors.emerald : accent,
-                            showDot: true,
+                          Flexible(
+                            child: StitchBadge(
+                              label: user.isPremium ? 'PLAN ACTIVO' : 'SPARK PASS PRO',
+                              color: user.isPremium ? StitchColors.emerald : accent,
+                              showDot: true,
+                            ),
                           ),
-                          const Spacer(),
+                          const SizedBox(width: 8),
                           const Icon(Icons.verified_user_outlined,
                               size: 16, color: StitchColors.emerald),
                           const SizedBox(width: 4),
@@ -402,6 +412,8 @@ class _PremiumCheckoutScreenState extends State<PremiumCheckoutScreen> {
                                 ),
                                 Text(
                                   '\$${p['amountUsd']} USD · +${p['bonusCoins']} pts',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
                                 ),
                               ],

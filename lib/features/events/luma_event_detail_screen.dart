@@ -62,8 +62,9 @@ class _LumaEventDetailScreenState extends State<LumaEventDetailScreen> {
 
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -354,12 +355,16 @@ class _LumaEventDetailScreenState extends State<LumaEventDetailScreen> {
               const Icon(Icons.calendar_today_rounded,
                   size: 14, color: StitchColors.amberLight),
               const SizedBox(width: 6),
-              Text(
-                '${_ev.dateDay} ${_ev.dateMonth} • ${_ev.timeLabel} · ${_ev.city}',
-                style: const TextStyle(
-                  color: StitchColors.amberLight,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
+              Expanded(
+                child: Text(
+                  '${_ev.dateDay} ${_ev.dateMonth} • ${_ev.timeLabel} · ${_ev.city}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: StitchColors.amberLight,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],

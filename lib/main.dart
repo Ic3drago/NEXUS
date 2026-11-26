@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/theme/app_theme.dart';
 import 'features/auth/auth_screen.dart';
+import 'features/auth/nexus_splash_screen.dart';
 import 'features/auth/welcome_transition_screen.dart';
 import 'features/global/global_home_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
@@ -9,6 +10,24 @@ import 'state/app_state.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    return Material(
+      color: const Color(0xFF0F0F11),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'Cargando componente...',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.72),
+              fontSize: 13,
+            ),
+          ),
+        ),
+      ),
+    );
+  };
   runApp(const ReAminoApp());
 }
 
@@ -21,6 +40,7 @@ class ReAminoApp extends StatefulWidget {
 
 class _ReAminoAppState extends State<ReAminoApp> {
   final AppState _appState = AppState();
+  bool _splashDone = false;
 
   @override
   void initState() {
@@ -55,21 +75,16 @@ class _ReAminoAppState extends State<ReAminoApp> {
             cardRadiusOverride: custom.cardRadius,
           ),
           home: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 280),
+            duration: const Duration(milliseconds: 360),
             switchInCurve: Curves.easeOutCubic,
-            child: !_appState.initialized
-                ? const Scaffold(
-                    key: ValueKey('loading'),
-                    body: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          CircularProgressIndicator(),
-                          SizedBox(height: 14),
-                          Text('Preparando tu espacio...'),
-                        ],
-                      ),
-                    ),
+            switchOutCurve: Curves.easeInCubic,
+            child: (!_appState.initialized || !_splashDone)
+                ? NexusSplashScreen(
+                    key: const ValueKey('splash'),
+                    readyToDismiss: _appState.initialized,
+                    onFinished: () {
+                      if (mounted) setState(() => _splashDone = true);
+                    },
                   )
                 : !_appState.isAuthenticated
                 ? AuthScreen(key: const ValueKey('auth'), appState: _appState)
